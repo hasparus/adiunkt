@@ -44,7 +44,7 @@ const css = `
 *{box-sizing:border-box}
 body{margin:0;color:#242821;background:#fff;font:16px/1.5 system-ui,sans-serif}
 main{width:min(100% - 40px,520px);margin:auto;padding:16px 0 calc(120px + env(safe-area-inset-bottom));overflow-wrap:anywhere}
-header{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-bottom:20px;color:#434940;font-weight:600}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:20px;color:#434940;font-weight:600}
 button,a{font:inherit;color:inherit;cursor:pointer;background:none;padding:0;border:0;text-decoration:none}
 button{min-height:44px;min-width:44px}
 h1,h2,h3,small,code{font:inherit}
@@ -188,7 +188,7 @@ function view(h: Html.H<never>, state: State, agent: string) {
   );
 }
 
-export async function renderReview(state: State, agent = "paul") {
+export async function renderReview(state: State, agent = "anointed") {
   const App = Html.component({
     name: "Review",
     model: Schema.Struct({}),

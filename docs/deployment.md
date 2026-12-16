@@ -26,7 +26,7 @@ Configure these variables in `wrangler.jsonc`. Keep `LIVE` set to `no` during se
 | `ORIGIN`     | Permanent HTTPS origin without a trailing slash          |
 | `INBOX`      | Lowercase sender mailbox, up to 15 characters before `@` |
 | `MODEL`      | Model available to the account and the pinned Pi catalog |
-| `AGENT_NAME` | Display name on the review page. Defaults to `paul`.     |
+| `AGENT_NAME` | Display name on the review page. Defaults to `anointed`. |
 
 ```sh
 ./node_modules/.bin/wrangler login
