@@ -1,6 +1,8 @@
 import PostalMime, { addressParser } from "postal-mime";
 
+import { incoming } from "./decisions.ts";
 export type Job = {
+  token?: string;
   id: string;
   sender: string;
   subject: string;
@@ -14,12 +16,8 @@ export async function receive(
   allowed: string[],
 ) {
   const sender = from.toLowerCase();
-  if (
-    !sender ||
-    !allowed.includes(sender) ||
-    sender === inbox ||
-    to.toLowerCase() !== inbox
-  )
+  const route = incoming(to, inbox);
+  if (!sender || !allowed.includes(sender) || sender === inbox || !route)
     return;
   const msg = await PostalMime.parse(raw);
   const values = (key: string) =>
@@ -57,6 +55,7 @@ export async function receive(
   ).toString("hex");
   return {
     id,
+    ...(route.kind === "reply" ? { token: route.token } : {}),
     sender,
     subject: msg.subject?.slice(0, 300) ?? "",
     text:
@@ -68,6 +67,12 @@ export async function receive(
 
 import { z } from "zod";
 export const answer = z.strictObject({
+  report: z.string().max(6000).optional(),
+  route: z
+    .string()
+    .regex(/^\/(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]*$/)
+    .max(200)
+    .optional(),
   message: z.string().trim().min(1).max(4000),
   changes: z
     .array(

@@ -48,5 +48,11 @@
   "vars": {
     "LIVE": "no",
     "MODEL": "gpt-5.6-sol"
-  }
+  },
+  "r2_buckets": [
+    {
+      "binding": "SHOTS",
+      "bucket_name": "adiunkt-previews"
+    }
+  ]
 }

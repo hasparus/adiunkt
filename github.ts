@@ -57,26 +57,10 @@ export function github(token: string) {
       Buffer.from(file.content, "base64"),
     );
   }
-  async function review(id: string, number: number, expected: string) {
-    const pr = prSchema.parse(await api("/pulls/" + number));
-    if (pr.head.ref !== "poppy/" + id || pr.head.sha !== expected)
-      throw Error("PR changed");
-    const statuses = z
-      .object({
-        state: z.string(),
-        statuses: z.array(
-          z.object({ context: z.string(), target_url: z.string().nullish() }),
-        ),
-      })
-      .parse(await api("/commits/" + expected + "/status"));
-    const runs = z
-      .object({
-        total_count: z.number(),
-        check_runs: z.array(z.object({ conclusion: z.string().nullable() })),
-      })
-      .parse(await api("/commits/" + expected + "/check-runs?per_page=100"));
-    const checks = runs.check_runs.map((c) => c.conclusion ?? "pending");
-    if (statuses.statuses.length) checks.push(statuses.state);
+  async function deploymentUrl(
+    expected: string,
+    environment: "preview" | "production",
+  ) {
     const deployments = z
       .array(
         z.object({
@@ -90,7 +74,7 @@ export function github(token: string) {
     const deployment = deployments.find(
       (d) =>
         d.sha === expected &&
-        d.environment.toLowerCase() === "preview" &&
+        d.environment.toLowerCase() === environment &&
         d.creator?.login === "vercel[bot]",
     );
     let preview: string | null = null;
@@ -112,6 +96,29 @@ export function github(token: string) {
       )
         preview = status.environment_url;
     }
+    return preview;
+  }
+  async function review(id: string, number: number, expected: string) {
+    const pr = prSchema.parse(await api("/pulls/" + number));
+    if (pr.head.ref !== "poppy/" + id || pr.head.sha !== expected)
+      throw Error("PR changed");
+    const statuses = z
+      .object({
+        state: z.string(),
+        statuses: z.array(
+          z.object({ context: z.string(), target_url: z.string().nullish() }),
+        ),
+      })
+      .parse(await api("/commits/" + expected + "/status"));
+    const runs = z
+      .object({
+        total_count: z.number(),
+        check_runs: z.array(z.object({ conclusion: z.string().nullable() })),
+      })
+      .parse(await api("/commits/" + expected + "/check-runs?per_page=100"));
+    const checks = runs.check_runs.map((c) => c.conclusion ?? "pending");
+    if (statuses.statuses.length) checks.push(statuses.state);
+    const preview = await deploymentUrl(expected, "preview");
     return {
       number,
       head: expected,
@@ -124,6 +131,7 @@ export function github(token: string) {
   }
   return {
     read,
+    deploymentUrl,
     review,
     async snapshot() {
       const commit = z

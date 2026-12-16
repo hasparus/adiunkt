@@ -7,7 +7,8 @@
     "check": "tsc --noEmit",
     "build": "wrangler deploy --dry-run",
     "dev": "wrangler dev",
-    "login": "node login.ts"
+    "login": "node login.ts",
+    "invite": "node invite.ts"
   },
   "type": "module",
   "private": true,
@@ -20,11 +21,12 @@
     "@earendil-works/pi-ai": "~1.10.0",
     "@earendil-works/pi-durable": "~1.10.0",
     "@earendil-works/pi-schema": "~1.10.0",
+    "@simplewebauthn/server": "13",
     "agents": "^0.36.0",
-    "jose": "^6.3.1",
+    "effect": "^4.2.0",
+    "marked": "17",
     "postal-mime": "^4.0.0",
-    "zod": "^4.0.0",
-    "effect": "^4.2.0"
+    "zod": "^4.0.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261001.0",

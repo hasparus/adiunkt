@@ -159,6 +159,8 @@ test("review form pins the reviewed commit and escapes email subjects", async ()
     { merged: true } as const,
     { error: true } as const,
   ]) {
-    assert.ok(!(await (await renderReview(other)).text()).includes("<form"));
+    assert.ok(
+      !(await (await renderReview(other)).text()).includes('name="choice"'),
+    );
   }
 });
