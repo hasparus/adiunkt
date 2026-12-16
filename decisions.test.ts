@@ -94,7 +94,10 @@ test("Markdown stays inert beside the real decision controls", async () => {
   );
   assert.match(page, /<h2>Zmiany<\/h2>/);
   assert.match(page, /<strong>UNO<\/strong>/);
-  assert.doesNotMatch(page, /<script|href="https:\/\/bad|<form>/);
+  assert.doesNotMatch(
+    page.replace('<script defer src="/gallery.js"></script>', ""),
+    /<script|href="https:\/\/bad|<form>/,
+  );
   for (const part of ["before?id=abc", "after?id=abc", 'value="approve"', 'value="reject"'])
     assert.ok(page.includes(part));
 });
