@@ -1,61 +1,136 @@
-interface Screens {
-  CF_ACCOUNT: string;
-  RENDER_TOKEN: string;
-  SHOTS: R2Bucket;
-}
-export async function picture(
-  env: Screens,
-  sha: string,
-  route: string,
-  resolve: () => Promise<string | null>,
-) {
+import type { Browser, BrowserWorker } from "@cloudflare/puppeteer";
+
+import { launch } from "@cloudflare/puppeteer";
+import { z } from "zod";
+
+const viewport = { width: 390, height: 844, isMobile: true, deviceScaleFactor: 1 };
+export const geometry = z.object({
+  focused: z.boolean(),
+  width: z.number().positive(),
+  text: z.string().max(3500),
+  ogDescription: z.string().max(1000).nullable(),
+  brokenImages: z.number().int().nonnegative(),
+});
+
+export function captureUrl(origin: string, route: string) {
   if (
+    !/^https:\/\/[a-z0-9-]+\.vercel\.app\/?$/.test(origin) ||
     !/^\/[\w/-]*$/.test(route) ||
-    route.startsWith("//") ||
-    !/^[a-f0-9]{40}$/.test(sha)
+    route.startsWith("//")
   )
-    throw Error("Invalid capture");
-  const key = "mobile/" + sha + route + ".jpg";
-  const headers = {
-    "Content-Type": "image/jpeg",
-    "Cache-Control": "private, max-age=3600",
-    "X-Content-Type-Options": "nosniff",
-  };
-  const saved = await env.SHOTS.get(key);
-  if (saved) return new Response(saved.body, { headers });
-  const origin = await resolve();
-  if (!origin || !/^https:\/\/[a-z0-9-]+\.vercel\.app\/?$/.test(origin))
-    throw Error("No matching deployment");
-  const result = await fetch(
-    "https://api.cloudflare.com/client/v4/accounts/" +
-      env.CF_ACCOUNT +
-      "/browser-rendering/screenshot",
-    {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer " + env.RENDER_TOKEN,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        url: new URL(route, origin).href,
-        viewport: {
-          width: 390,
-          height: 844,
-          isMobile: true,
-          deviceScaleFactor: 1,
+    throw new Error("Invalid capture URL");
+  return new URL(route, origin).href;
+}
+
+export function shotKey(head: string, side: "before" | "after") {
+  if (!/^[a-f0-9]{40}$/.test(head)) throw new Error("Invalid version");
+  return "verified/" + head + "/" + side + ".jpg";
+}
+
+export async function picture(
+  bucket: { get(key: string): Promise<{ body: BodyInit } | null> },
+  head: string,
+  side: "before" | "after",
+) {
+  const saved = await bucket.get(shotKey(head, side));
+  return saved
+    ? new Response(saved.body, {
+        headers: {
+          "Content-Type": "image/jpeg",
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
         },
-        screenshotOptions: { type: "jpeg", quality: 85 },
-        gotoOptions: { waitUntil: "networkidle2", timeout: 20000 },
-      }),
-      signal: AbortSignal.timeout(30000),
-    },
+      })
+    : new Response("Brak podglądu", { status: 404 });
+}
+
+function measure(focus: string) {
+  return `(async () => {
+    const focus = ${JSON.stringify(focus)}
+    const target = focus && Array.from(document.querySelectorAll("body *")).find(
+      e => e.childElementCount === 0 && e.innerText?.includes(focus) && e.getClientRects().length
+    )
+    if (target) target.scrollIntoView({block:"center",behavior:"instant"})
+    const visible = Array.from(document.images).filter(image => {
+      const rect = image.getBoundingClientRect()
+      return rect.width && rect.height && rect.bottom > 0 && rect.top < innerHeight
+    })
+    await Promise.race([
+      Promise.all([document.fonts.ready, ...visible.map(image => image.decode().catch(() => null))]),
+      new Promise(resolve => setTimeout(resolve,3000))
+    ])
+    return {
+      focused: Boolean(target),
+      width: document.documentElement.scrollWidth,
+      ogDescription: document.head.querySelector('meta[property="og:description"]')?.content.trim().slice(0,1000) || null,
+      text: document.body.innerText.slice(0,3500),
+      brokenImages: visible.filter(image => !image.naturalWidth).length
+    }
+  })()`;
+}
+
+export async function inspect(browser: Browser, origin: string, route: string, focus: string) {
+  const url = captureUrl(origin, route);
+  const prefix = new URL(url).origin + "/";
+  const page = await browser.newPage();
+  try {
+    const errors = new Set<string>();
+    page.on("pageerror", () => {
+      errors.add("JavaScript error");
+    });
+    await page.setBypassServiceWorker(true);
+    await page.setRequestInterception(true);
+    page.on("request", (req) => {
+      const href = req.url();
+      const ok = req.method() === "GET" && (href.startsWith(prefix) || href.startsWith("data:"));
+      void (ok ? req.continue() : req.abort()).catch(() => {
+        errors.add("Request interception failed");
+      });
+    });
+    await page.setViewport(viewport);
+    const response = await page.goto(url, { waitUntil: "networkidle2", timeout: 25_000 });
+    const status = response?.status() ?? 0;
+    const metrics = geometry.parse(await page.evaluate(measure(focus)));
+    const jpeg = await page.screenshot({ type: "jpeg", quality: 85, encoding: "base64" });
+    if (metrics.brokenImages > 0) errors.add("Missing visible images");
+    if (!page.url().startsWith(prefix)) errors.add("Unexpected redirect");
+    return { jpeg, metrics: { ...metrics, status, errors: [...errors] } };
+  } finally {
+    await page.close();
+  }
+}
+
+export async function capturePair(
+  binding: BrowserWorker,
+  before: string,
+  after: string,
+  route: string,
+  focus: string,
+) {
+  const allowedDomains = [before, after].map(
+    (origin) => new URL(captureUrl(origin, route)).hostname,
   );
-  if (
-    !result.ok ||
-    !result.headers.get("Content-Type")?.startsWith("image/jpeg")
-  )
-    throw Error("Capture failed");
-  const bytes = await result.arrayBuffer();
-  await env.SHOTS.put(key, bytes);
-  return new Response(bytes, { headers });
+  const browser = await launch(binding, { guardrails: { allowedDomains } });
+  try {
+    const [baseline, candidate] = await Promise.all([
+      inspect(browser, before, route, focus),
+      inspect(browser, after, route, focus),
+    ]);
+    return { before: baseline, after: candidate };
+  } finally {
+    await browser.close();
+  }
+}
+
+export function passed(
+  metrics: { width: number; text: string; status: number; errors: string[] },
+  agentPassed: boolean,
+) {
+  return (
+    agentPassed &&
+    metrics.width <= viewport.width + 1 &&
+    metrics.text.trim().length > 0 &&
+    metrics.status === 200 &&
+    metrics.errors.length === 0
+  );
 }

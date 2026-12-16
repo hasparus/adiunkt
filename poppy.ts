@@ -1,5 +1,7 @@
 import PostalMime, { addressParser } from "postal-mime";
+import { z } from "zod";
 
+import { digest } from "./auth.ts";
 import { incoming } from "./decisions.ts";
 export type Job = {
   token?: string;
@@ -17,11 +19,9 @@ export async function receive(
 ) {
   const sender = from.toLowerCase();
   const route = incoming(to, inbox);
-  if (!sender || !allowed.includes(sender) || sender === inbox || !route)
-    return;
+  if (!sender || !allowed.includes(sender) || sender === inbox || !route) return null;
   const msg = await PostalMime.parse(raw);
-  const values = (key: string) =>
-    msg.headers.filter((h) => h.key === key).map((h) => h.value);
+  const values = (key: string) => msg.headers.filter((h) => h.key === key).map((h) => h.value);
   const auth = values("authentication-results");
   const result = auth[0]?.toLowerCase() ?? "";
   const addresses = addressParser(values("from")[0] ?? "");
@@ -33,40 +33,33 @@ export async function receive(
     !/^mx\.cloudflare\.net\s*;/.test(result) ||
     !/;\s*dkim=pass\b/.test(result) ||
     !/;\s*dmarc=pass\b/.test(result) ||
-    [
-      "auto-submitted",
-      "precedence",
-      "list-id",
-      "x-auto-response-suppress",
-    ].some((k) => values(k).length)
+    ["auto-submitted", "precedence", "list-id", "x-auto-response-suppress"].some(
+      (k) => values(k).length,
+    )
   )
-    return;
+    return null;
   if (
     values("message-id").length !== 1 ||
     !msg.messageId ||
     !/^<[^<>\s]{1,250}>$/.test(msg.messageId)
   )
-    return;
-  const id = Buffer.from(
-    await crypto.subtle.digest(
-      "SHA-256",
-      new TextEncoder().encode(sender + " " + msg.messageId),
-    ),
-  ).toString("hex");
-  return {
+    return null;
+  const id = await digest(sender + " " + msg.messageId);
+  const job: Job = {
     id,
-    ...(route.kind === "reply" ? { token: route.token } : {}),
     sender,
     subject: msg.subject?.slice(0, 300) ?? "",
     text:
-      msg.attachments.length || !msg.text?.trim() || msg.text.length > 12000
+      msg.attachments.length > 0 || !msg.text?.trim() || msg.text.length > 12_000
         ? null
         : msg.text.trim(),
-  } satisfies Job;
+  };
+  if (route.kind === "reply") job.token = route.token;
+  return job;
 }
 
-import { z } from "zod";
 export const answer = z.strictObject({
+  focus: z.string().max(120).optional(),
   report: z.string().max(6000).optional(),
   route: z
     .string()
@@ -90,37 +83,24 @@ export function allowedPath(path: string) {
     /^(src\/|public\/|package\.json$|(?:bun|nub)\.lock$|astro\.config\.mjs$|tsconfig\.json$)/.test(
       path,
     ) &&
-    path
-      .split("/")
-      .every((part) =>
-        /^[\p{L}\p{N}_@()[\]-][\p{L}\p{N}_.@()\[\] +\-]*$/u.test(part),
-      )
+    path.split("/").every((part) => /^[\p{L}\p{N}_@()[\]-][\p{L}\p{N}_.@()[\] +-]*$/u.test(part))
   );
 }
-export function applyChange(
-  old: string | null,
-  { path, before, after }: Change,
-) {
+export function applyChange(old: string | null, { path, before, after }: Change) {
   if (!allowedPath(path) || before === after || after?.includes("\0"))
-    throw Error("Invalid edit");
+    throw new Error("Invalid edit");
   if (before === null) {
-    if (old !== null) throw Error("Existing file");
+    if (old !== null) throw new Error("Existing file");
     return after;
   }
-  if (!before || old === null || old.split(before).length !== 2)
-    throw Error("Ambiguous edit");
+  if (!before || old?.split(before).length !== 2) throw new Error("Ambiguous edit");
   if (after === null) {
-    if (before !== old) throw Error("Deletion needs exact file");
+    if (before !== old) throw new Error("Deletion needs exact file");
     return null;
   }
   return old.replace(before, () => after);
 }
-export function canPublish(
-  state: string,
-  head: string,
-  expected: string,
-  checks: string[],
-) {
+export function canPublish(state: string, head: string, expected: string, checks: string[]) {
   return (
     state === "open" &&
     /^[a-f0-9]{40}$/.test(expected) &&

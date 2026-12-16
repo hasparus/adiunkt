@@ -1,22 +1,23 @@
 {
   "name": "adiunkt",
   "version": "1.0.0",
+  "private": true,
   "description": "Email agents for repository tasks",
+  "type": "module",
   "scripts": {
-    "test": "node --test *.test.ts",
-    "check": "tsc --noEmit",
+    "test": "node --test --test-isolation=none *.test.ts",
+    "check": "nub run typecheck && nub run lint && nub run format:check && nub run test && nub run build",
     "build": "wrangler deploy --dry-run",
     "dev": "wrangler dev",
     "login": "node login.ts",
-    "invite": "node invite.ts"
-  },
-  "type": "module",
-  "private": true,
-  "allowScripts": {
-    "core-js-pure": false,
-    "protobufjs": false
+    "invite": "node invite.ts",
+    "lint": "oxlint",
+    "format": "oxfmt --write .",
+    "format:check": "oxfmt --check .",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@cloudflare/puppeteer": "^2.0.1",
     "@earendil-works/chord": "~1.10.0",
     "@earendil-works/pi-ai": "~1.10.0",
     "@earendil-works/pi-durable": "~1.10.0",
@@ -30,10 +31,25 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^5.20261001.0",
+    "@hasparus/oxlint-config": "0.5.0",
     "@types/node": "^24.0.0",
-    "prettier": "^3.6.0",
+    "eslint-plugin-better-tailwindcss": "4.0.2",
+    "eslint-plugin-no-only-tests": "3.4.0",
+    "eslint-plugin-perfectionist": "5.14.0",
+    "eslint-plugin-sonarjs": "4.2.0",
+    "oxfmt": "0.56.0",
+    "oxlint": "1.94.0",
+    "oxlint-tsgolint": "7.0.2007",
+    "tsrs": "0.25.0-ts7.1.0-beta",
     "typescript": "^5.9.3",
     "wrangler": "^4.100.0"
   },
-  "packageManager": "nub@0.11.4"
+  "engines": {
+    "node": "24.x"
+  },
+  "packageManager": "nub@0.11.4",
+  "allowScripts": {
+    "core-js-pure": false,
+    "protobufjs": false
+  }
 }

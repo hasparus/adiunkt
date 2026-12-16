@@ -3,9 +3,7 @@
   "name": "adiunkt",
   "main": "worker.ts",
   "compatibility_date": "2026-04-01",
-  "compatibility_flags": [
-    "nodejs_compat"
-  ],
+  "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
   "durable_objects": {
@@ -19,9 +17,7 @@
   "migrations": [
     {
       "tag": "v1",
-      "new_sqlite_classes": [
-        "Poppy"
-      ]
+      "new_sqlite_classes": ["Poppy"]
     }
   ],
   "send_email": [
@@ -40,8 +36,9 @@
       {
         "queue": "adiunkt-jobs",
         "max_batch_size": 1,
-        "max_retries": 3,
-        "dead_letter_queue": "adiunkt-failed"
+        "max_retries": 18,
+        "dead_letter_queue": "adiunkt-failed",
+        "retry_delay": 30
       }
     ]
   },
@@ -54,5 +51,8 @@
       "binding": "SHOTS",
       "bucket_name": "adiunkt-previews"
     }
-  ]
+  ],
+  "browser": {
+    "binding": "BROWSER"
+  }
 }

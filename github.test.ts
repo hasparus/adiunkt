@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { github } from "./github.ts";
+
+const git = github("test");
+const base = "a".repeat(40),
+  head = "b".repeat(40),
+  tree = "c".repeat(40),
+  next = "d".repeat(40);
+const pr = {
+  number: 1,
+  state: "open",
+  base: { ref: "main" },
+  head: { ref: "poppy/abc", sha: head, repo: { full_name: "hasparus/iramako" } },
+};
+const file = {
+  filename: "src/a.ts",
+  status: "modified",
+  changes: 2,
+  additions: 1,
+  deletions: 1,
+  patch: "@@ -1 +1 @@\n-old\n+new",
+};
+const comparison = {
+  status: "ahead",
+  base_commit: { sha: base },
+  merge_base_commit: { sha: base },
+  total_commits: 1,
+  commits: [{ sha: head }],
+  files: [file],
+};
+test("approval sees every changed file between the two revisions", async (t) => {
+  t.mock.method(globalThis, "fetch", (url: string) => {
+    assert.ok(url.endsWith("/compare/" + base + "..." + head));
+    return Response.json({ ...comparison, files: [file, { ...file, filename: "src/b.ts" }] });
+  });
+  assert.equal(
+    await git.diff(base, head),
+    "modified src/a.ts\n" + file.patch + "\nmodified src/b.ts\n" + file.patch,
+  );
+});
+test("incomplete or unrelated comparisons cannot satisfy a condition", async (t) => {
+  for (const override of [
+    { total_commits: 2 },
+    { truncated: true },
+    { files: [{ ...file, truncated: true }] },
+    { merge_base_commit: { sha: head } },
+    { commits: [{ sha: base }] },
+    { files: [] },
+    { files: [{ ...file, patch: undefined }] },
+    { files: [{ ...file, patch: "@@ -1 +1 @@\n-old" }] },
+    { files: [{ ...file, patch: file.patch + "ą".repeat(17_000) }] },
+    { files: [{ ...file, filename: ".github/workflows/test.yml" }] },
+  ]) {
+    const mock = t.mock.method(globalThis, "fetch", () =>
+      Response.json({ ...comparison, ...override }),
+    );
+    await assert.rejects(git.diff(base, head));
+    mock.mock.restore();
+  }
+});
+test("another task or fork cannot be reviewed", async (t) => {
+  let pull = pr;
+  t.mock.method(globalThis, "fetch", () => Response.json(pull));
+  await assert.rejects(git.review("other", 1, head), /Unexpected pull/);
+  pull = { ...pr, head: { ...pr.head, repo: { full_name: "other/iramako" } } };
+  await assert.rejects(git.review("abc", 1, head), /hasparus/);
+});
+test("terminal failures are distinct from pending checks", async (t) => {
+  let conclusion: string | null = null;
+  t.mock.method(globalThis, "fetch", (url: string) => {
+    if (url.endsWith("/pulls/1")) return Response.json(pr);
+    if (url.includes("/check-runs"))
+      return Response.json({ total_count: 1, check_runs: [{ conclusion }] });
+    if (url.endsWith("/status")) return Response.json({ state: "pending", statuses: [] });
+    return Response.json([]);
+  });
+  assert.equal((await git.review("abc", 1, head)).failed, false);
+  conclusion = "timed_out";
+  assert.equal((await git.review("abc", 1, head)).failed, true);
+});
+test("retries reuse only a matching commit and pull request", async (t) => {
+  let parent = base;
+  let created = false;
+  t.mock.method(globalThis, "fetch", (url: string) => {
+    if (url.includes("/pulls?")) return Response.json(created ? [pr] : []);
+    if (url.endsWith("/pulls/1")) return Response.json(pr);
+    if (url.includes("/contents/")) return new Response(null, { status: 404 });
+    if (url.endsWith("/git/trees")) return Response.json({ sha: next });
+    if (url.endsWith("/git/ref/heads/poppy/abc")) return Response.json({ object: { sha: head } });
+    if (url.endsWith("/git/commits/" + head))
+      return Response.json({ sha: head, tree: { sha: next }, parents: [{ sha: parent }] });
+    assert.ok(url.endsWith("/pulls") && !created);
+    created = true;
+    return Response.json(pr);
+  });
+  const changes = [{ path: "src/a.ts", before: null, after: "new" }];
+  const expected = { number: 1, head };
+  assert.deepEqual(await git.propose("abc", base, tree, changes), expected);
+  assert.deepEqual(await git.propose("abc", base, tree, changes), expected);
+  assert.deepEqual(await git.propose("abc", base, tree, changes, 1), expected);
+  parent = tree;
+  await assert.rejects(git.propose("abc", base, tree, changes, 1), /Branch changed/);
+});
+
+test("publication retry accepts only the merged task and revision", async (t) => {
+  let merged = true;
+  t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {
+    assert.ok(url.endsWith("/pulls/1"));
+    assert.equal(init.method, "GET");
+    return Response.json({ ...pr, state: "closed", merged });
+  });
+  await git.publish("abc", 1, head);
+  await assert.rejects(git.publish("other", 1, head));
+  await assert.rejects(git.publish("abc", 1, base));
+  await assert.rejects(git.close("abc", 1, head));
+  merged = false;
+  await assert.rejects(git.publish("abc", 1, head));
+});
+test("closing a task is scoped and safe to retry", async (t) => {
+  let state = "open";
+  t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {
+    assert.ok(url.endsWith("/pulls/1"));
+    if (init.method === "PATCH") {
+      assert.equal(state, "open");
+      assert.equal(init.body, JSON.stringify({ state: "closed" }));
+      state = "closed";
+    }
+    return Response.json({ ...pr, state, merged: false });
+  });
+  await assert.rejects(git.close("abc", 1, base));
+  await assert.rejects(git.close("other", 1, head));
+  assert.equal(state, "open");
+  await git.close("abc", 1, head);
+  assert.equal(state, "closed");
+  await git.close("abc", 1, head);
+});

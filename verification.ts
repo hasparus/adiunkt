@@ -1,0 +1,110 @@
+import type { BrowserWorker } from "@cloudflare/puppeteer";
+
+import { z } from "zod";
+
+import type { Decision, Interpret } from "./decisions.ts";
+import type { github } from "./github.ts";
+
+import { capturePair, passed, shotKey } from "./shots.ts";
+
+export type Grant = { from: string; message: string; conditions: string; expires: number };
+export type Review = {
+  id: string;
+  number: number;
+  sender: string;
+  subject: string;
+  request: string;
+  token: string;
+  base: string;
+  head: string;
+  route: string;
+  focus: string;
+  summary: string;
+  report: string;
+  attempt: number;
+  context?: string;
+  grant?: Grant;
+  source?: string;
+  stage: "publishing" | "testing" | "ready" | "blocked" | Decision;
+};
+export type CheckInput = {
+  mode: "audit";
+  request: string;
+  summary: string;
+  diff: string | null;
+  before: object;
+  after: object;
+};
+export type Audit = (input: CheckInput, before: string, after: string) => Promise<object>;
+type Git = ReturnType<typeof github>;
+export async function inspectReview(
+  r: Review,
+  git: Git,
+  env: { BROWSER: BrowserWorker; SHOTS: R2Bucket },
+  audit: Audit,
+) {
+  const checks = await git.review(r.id, r.number, r.head);
+  if (checks.failed)
+    return {
+      status: "repair",
+      feedback:
+        "CI or preview deployment failed. Inspect the edited files for build and type errors.",
+    } as const;
+  if (!checks.ready || !checks.preview) return { status: "pending" } as const;
+  const origin = await git.deploymentUrl(r.base, "production");
+  if (!origin) return { status: "pending" } as const;
+  const { before, after } = await capturePair(
+    env.BROWSER,
+    origin,
+    checks.preview,
+    r.route,
+    r.focus,
+  );
+  const verdict = z.strictObject({ pass: z.boolean(), feedback: z.string().max(2500) }).parse(
+    await audit(
+      {
+        mode: "audit",
+        request: r.request,
+        summary: r.summary,
+        diff: await git.diff(r.base, r.head).catch(() => null),
+        before: before.metrics,
+        after: after.metrics,
+      },
+      before.jpeg,
+      after.jpeg,
+    ),
+  );
+  if (!passed(after.metrics, verdict.pass))
+    return {
+      status: "repair",
+      feedback: verdict.feedback + " " + JSON.stringify(after.metrics),
+    } as const;
+  await Promise.all(
+    (["before", "after"] as const).map(async (side) =>
+      env.SHOTS.put(
+        shotKey(r.head, side),
+        Uint8Array.from(
+          atob(side === "before" ? before.jpeg : after.jpeg),
+          (c) => c.codePointAt(0) ?? 0,
+        ),
+      ),
+    ),
+  );
+  return { status: "passed" } as const;
+}
+export async function authorized(r: Review, git: Pick<Git, "diff">, ask: Interpret) {
+  const { grant } = r;
+  if (!grant || r.stage !== "ready" || grant.expires <= Date.now() || r.head === grant.from)
+    return false;
+  const diff = await git.diff(grant.from, r.head);
+  if (!diff) return false;
+  const result = await ask({
+    mode: "verify",
+    authorization: grant.message,
+    conditions: grant.conditions,
+    diff,
+  });
+  return (
+    z.strictObject({ fulfilled: z.boolean() }).parse(result).fulfilled && grant.expires > Date.now()
+  );
+}

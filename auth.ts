@@ -4,31 +4,73 @@ import {
   verifyRegistrationResponse,
   verifyAuthenticationResponse,
   type WebAuthnCredential,
-  type AuthenticationResponseJSON,
-  type RegistrationResponseJSON,
 } from "@simplewebauthn/server";
 import { z } from "zod";
-export const random = () =>
-  Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("hex");
-export const digest = async (s: string) =>
-  Buffer.from(
-    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)),
-  ).toString("hex");
-const lifetime = 14 * 86400;
+const hex = (bytes: Uint8Array) =>
+  Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+export const random = () => hex(crypto.getRandomValues(new Uint8Array(24)));
+const sha256 = async (s: string) =>
+  new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+export const digest = async (s: string) => hex(await sha256(s));
+const lifetime = 14 * 86_400;
 const cookie = "__Host-poppy";
 type Key = { email: string; credential: WebAuthnCredential; invite: string };
-type Session = { expires: number; key: string };
+const sessionSchema = z.object({ expires: z.number(), key: z.string() });
+const keyOwner = z.object({ email: z.email(), invite: z.string() });
+const credentialBase = z.object({
+  id: z.string().regex(/^[\w-]{1,1400}$/),
+  rawId: z.string().regex(/^[\w-]{1,1400}$/),
+  type: z.literal("public-key"),
+  clientExtensionResults: z.object({}),
+});
+const registration = credentialBase.extend({
+  response: z.object({ clientDataJSON: z.string(), attestationObject: z.string() }),
+});
+const assertion = credentialBase.extend({
+  response: z.object({
+    clientDataJSON: z.string(),
+    authenticatorData: z.string(),
+    signature: z.string(),
+  }),
+});
 type Challenge = { expires: number; challenge: string; invite: string | null };
 type Config = { ORIGIN: string; DEVICES: string };
-const slots = z.record(
-  z.string(),
-  z.object({ email: z.email(), expires: z.number() }),
-);
-export function auth(
-  storage: DurableObjectStorage,
-  env: Config,
+export const slots = z.record(z.string(), z.object({ email: z.email(), expires: z.number() }));
+const sessionKey = async (req: Request) => {
+  const value = req.headers
+    .get("Cookie")
+    ?.match(/(?:^|;\s*)__Host-poppy=([a-f0-9]{48})(?:;|$)/)?.[1];
+  return value ? "session:" + (await digest(value)) : null;
+};
+const deny = () => new Response("Odmowa dostępu", { status: 403 });
+function sessionCookie(value: string, age: number) {
+  return cookie + "=" + value + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + age;
+}
+export function sessions(
+  storage: {
+    get(
+      name: string,
+    ): Promise<z.infer<typeof sessionSchema> | z.infer<typeof keyOwner> | undefined>;
+  },
+  devices: z.infer<typeof slots>,
   allowed: string[],
 ) {
+  return async (req: Request) => {
+    const id = await sessionKey(req);
+    if (!id) return null;
+    const session = sessionSchema.safeParse(await storage.get(id));
+    if (!session.success || session.data.expires <= Date.now()) return null;
+    const key = keyOwner.safeParse(await storage.get(session.data.key));
+    if (
+      !key.success ||
+      !allowed.includes(key.data.email) ||
+      devices[key.data.invite]?.email !== key.data.email
+    )
+      return null;
+    return key.data.email;
+  };
+}
+export function auth(storage: DurableObjectStorage, env: Config, allowed: string[]) {
   const devices = slots.parse(JSON.parse(env.DEVICES || "{}"));
   const rpID = new URL(env.ORIGIN).hostname;
   const valid = (key: Key) =>
@@ -38,39 +80,10 @@ export function auth(
     expectedRPID: rpID,
     requireUserVerification: true,
   };
-  const sessionKey = async (req: Request) => {
-    const value = req.headers
-      .get("Cookie")
-      ?.match(/(?:^|;\s*)__Host-poppy=([a-f0-9]{48})(?:;|$)/)?.[1];
-    return value ? "session:" + (await digest(value)) : null;
-  };
-  const deny = () => new Response("Odmowa dostępu", { status: 403 });
-  function signed(value: string, age: number) {
-    return new Response(null, {
-      status: 204,
-      headers: {
-        "Set-Cookie":
-          cookie +
-          "=" +
-          value +
-          "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" +
-          age,
-        "Cache-Control": "no-store",
-      },
-    });
-  }
   return {
-    async user(req: Request) {
-      const id = await sessionKey(req);
-      if (!id) return;
-      const session = await storage.get<Session>(id);
-      if (!session || session.expires <= Date.now()) return;
-      const key = await storage.get<Key>(session.key);
-      if (key && valid(key)) return key.email;
-    },
+    user: sessions(storage, devices, allowed),
     async handle(req: Request) {
-      if (req.method !== "POST" || req.headers.get("Origin") !== env.ORIGIN)
-        return deny();
+      if (req.method !== "POST" || req.headers.get("Origin") !== env.ORIGIN) return deny();
       const path = new URL(req.url).pathname;
       if (path === "/logout") {
         const id = await sessionKey(req);
@@ -79,7 +92,7 @@ export function auth(
           status: 303,
           headers: {
             Location: "/",
-            "Set-Cookie": signed("", 0).headers.get("Set-Cookie")!,
+            "Set-Cookie": sessionCookie("", 0),
           },
         });
       }
@@ -108,12 +121,7 @@ export function auth(
               rpID,
               rpName: "Poppy · Iramako",
               userName: slot.email,
-              userID: new Uint8Array(
-                await crypto.subtle.digest(
-                  "SHA-256",
-                  new TextEncoder().encode(slot.email),
-                ),
-              ),
+              userID: await sha256(slot.email),
               authenticatorSelection: {
                 residentKey: "required",
                 userVerification: "required",
@@ -128,12 +136,9 @@ export function auth(
         await storage.put("nonce:" + id, {
           challenge: publicKey.challenge,
           invite,
-          expires: Date.now() + 180000,
+          expires: Date.now() + 180_000,
         });
-        return Response.json(
-          { id, publicKey },
-          { headers: { "Cache-Control": "no-store" } },
-        );
+        return Response.json({ id, publicKey }, { headers: { "Cache-Control": "no-store" } });
       }
       if (path !== "/auth/finish") return deny();
       const nonce =
@@ -143,43 +148,24 @@ export function auth(
           .regex(/^[a-f0-9]{48}$/)
           .parse(data.id);
       const state = await storage.get<Challenge>(nonce);
-      if (
-        !state ||
-        !(await storage.delete(nonce)) ||
-        state.expires <= Date.now()
-      )
-        return deny();
-      const response = z
-        .looseObject({
-          id: z.string().regex(/^[\w-]{1,1400}$/),
-          type: z.literal("public-key"),
-          response: z.object({}).passthrough(),
-        })
-        .parse(data.response);
+      if (!state || !(await storage.delete(nonce)) || state.expires <= Date.now()) return deny();
+      const response = credentialBase.parse(data.response);
+      if (response.rawId !== response.id) return deny();
       const keyId = "passkey:" + response.id;
       const check = { ...options, expectedChallenge: state.challenge };
       if (state.invite) {
-        const invite = state.invite;
+        const { invite } = state;
         const slot = devices[invite];
-        if (
-          !slot ||
-          slot.expires <= Date.now() ||
-          !allowed.includes(slot.email)
-        )
-          return deny();
+        if (!slot || slot.expires <= Date.now() || !allowed.includes(slot.email)) return deny();
         const result = await verifyRegistrationResponse({
           ...check,
-          response: response as unknown as RegistrationResponseJSON,
+          response: registration.parse(data.response),
         });
-        if (
-          !result.verified ||
-          result.registrationInfo.credential.id !== response.id
-        )
+        if (!result.verified || result.registrationInfo.credential.id !== response.id)
           return deny();
-        const credential = result.registrationInfo.credential;
+        const { credential } = result.registrationInfo;
         await storage.transaction(async (tx) => {
-          if ((await tx.get("used:" + invite)) || (await tx.get(keyId)))
-            throw Error("Used");
+          if ((await tx.get("used:" + invite)) || (await tx.get(keyId))) throw new Error("Used");
           await tx.put("used:" + invite, true);
           await tx.put(keyId, { credential, invite, email: slot.email });
         });
@@ -188,7 +174,7 @@ export function auth(
         if (!key || !valid(key)) return deny();
         const result = await verifyAuthenticationResponse({
           ...check,
-          response: response as unknown as AuthenticationResponseJSON,
+          response: assertion.parse(data.response),
           credential: key.credential,
         });
         if (!result.verified) return deny();
@@ -197,10 +183,9 @@ export function auth(
           const current = await tx.get<Key>(keyId);
           if (
             !current ||
-            ((counter || current.credential.counter) &&
-              counter <= current.credential.counter)
+            ((counter || current.credential.counter) && counter <= current.credential.counter)
           )
-            throw Error("Replay");
+            throw new Error("Replay");
           current.credential.counter = counter;
           await tx.put(keyId, current);
         });
@@ -210,7 +195,10 @@ export function auth(
         key: keyId,
         expires: Date.now() + lifetime * 1000,
       });
-      return signed(token, lifetime);
+      return new Response(null, {
+        status: 204,
+        headers: { "Set-Cookie": sessionCookie(token, lifetime), "Cache-Control": "no-store" },
+      });
     },
   };
 }
@@ -220,7 +208,7 @@ export function loginPage(enroll: boolean) {
   return new Response(
     `<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Poppy · Iramako</title>
 <style>body{background:#faf8f1;color:#233c32;font:17px system-ui;margin:16vh auto;padding:24px;max-width:380px}h1{font:42px Georgia}button{background:#234635;color:white;border:0;border-radius:32px;padding:16px;width:100%;font:inherit}</style>
-<main>iramako / Poppy<h1>${enroll ? "Dodaj klucz dostępu" : "Zaloguj się"}</h1><p>Na tym urządzeniu sesja pozostanie aktywna przez 14 dni.</p>
+<main>iramako / Poppy<h1>${enroll ? "Dodaj klucz dostępu" : "Zaloguj się"}</h1><p>Ta przeglądarka zapamięta logowanie na 14 dni.</p>
 <button>${enroll ? "Utwórz klucz dostępu" : "Użyj klucza dostępu"}</button><p role="status"></p></main>
 <script nonce="${nonce}">
 const enroll=${enroll},token=enroll?location.hash.slice(1):null,button=document.querySelector('button')
@@ -238,7 +226,10 @@ button.onclick=async()=>{
  const key=enroll?await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(publicKey)}):await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(publicKey)})
  await post('finish',{id,response:key.toJSON()})
  location.replace(enroll?'/':location.href)
- }catch{document.querySelector('[role=status]').textContent='Spróbuj ponownie w aktualnej wersji Safari lub Chrome. Sprawdź, czy link jest ważny.';button.disabled=false}
+ }catch(error){
+ document.querySelector('[role=status]').textContent=error.name==='NotAllowedError'?'Nie potwierdzono logowania. Spróbuj ponownie.':enroll?'Nie udało się dodać klucza. Otwórz ponownie zaproszenie lub poproś o nowe.':'Nie udało się zalogować. Wybierz klucz dostępu do Poppy.'
+ button.disabled=false
+ }
 }
 </script></html>`,
     {

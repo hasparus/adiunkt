@@ -1,46 +1,103 @@
 import { z } from "zod";
+
 import { applyChange, allowedPath, canPublish, type Change } from "./poppy.ts";
+
+const repository = "hasparus/iramako";
+const title = "Poppy · zmiany w witrynie Iramako";
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const ref = z.object({ sha });
-const prSchema = z.object({
-  number: z.number(),
-  state: z.string(),
+const branch = z.object({ object: ref });
+const pull = z.object({
+  number: z.int().positive(),
+  state: z.literal("open"),
   base: z.object({ ref: z.literal("main") }),
-  head: ref.extend({
-    ref: z.string(),
-    repo: z.object({ full_name: z.literal("hasparus/iramako") }),
-  }),
+  head: ref.extend({ ref: z.string(), repo: z.object({ full_name: z.literal(repository) }) }),
 });
-const repo = "https://api.github.com/repos/hasparus/iramako";
+const pullState = pull.extend({
+  state: z.enum(["open", "closed"]),
+  merged: z.boolean().optional(),
+});
+const comparison = z.object({
+  truncated: z.literal(false).optional(),
+  status: z.literal("ahead"),
+  base_commit: ref,
+  merge_base_commit: ref,
+  total_commits: z.int().positive().max(250),
+  commits: z.array(ref),
+  files: z
+    .array(
+      z.object({
+        filename: z.string().refine(allowedPath),
+        truncated: z.literal(false).optional(),
+        status: z.enum(["added", "modified", "removed"]),
+        additions: z.int().nonnegative(),
+        deletions: z.int().nonnegative(),
+        changes: z.int().positive(),
+        patch: z.string().startsWith("@@ ").max(32_768),
+      }),
+    )
+    .min(1)
+    .max(50),
+});
+const failures = new Set([
+  "error",
+  "failure",
+  "cancelled",
+  "timed_out",
+  "startup_failure",
+  "action_required",
+  "stale",
+]);
+
+function branchName(id: string) {
+  if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Invalid task");
+  return "poppy/" + id;
+}
+
+function formatDiff(diff: z.infer<typeof comparison>, from: string, to: string) {
+  if (
+    diff.base_commit.sha !== from ||
+    diff.merge_base_commit.sha !== from ||
+    diff.commits.length !== diff.total_commits ||
+    diff.commits.at(-1)?.sha !== to
+  )
+    throw new Error("Incomplete comparison");
+  const text = diff.files
+    .map(({ filename, status, additions, deletions, changes, patch }) => {
+      if (
+        additions + deletions !== changes ||
+        (patch.match(/^\+/gm)?.length ?? 0) !== additions ||
+        (patch.match(/^-/gm)?.length ?? 0) !== deletions
+      )
+        throw new Error("Incomplete patch");
+      return status + " " + filename + "\n" + patch;
+    })
+    .join("\n");
+  if (new TextEncoder().encode(text).length > 32_768) throw new Error("Comparison too large");
+  return text;
+}
+
 export function github(token: string) {
-  async function api(
-    route: string,
-    body?: unknown,
-    method = "POST",
-    missing = false,
-  ): Promise<unknown> {
-    const r = await fetch(repo + route, {
+  async function api(route: string, body?: z.core.util.JSONType, method = "POST", missing = false) {
+    const response = await fetch("https://api.github.com/repos/" + repository + route, {
       headers: {
         Authorization: "Bearer " + token,
         "User-Agent": "Adiunkt",
         "Content-Type": "application/json",
       },
       method: body ? method : "GET",
-      ...(body ? { body: JSON.stringify(body) } : {}),
+      body: body ? JSON.stringify(body) : null,
       redirect: "error",
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(20_000),
     });
-    if (missing && r.status === 404) return null;
-    if (!r.ok) throw Error("GitHub " + r.status);
-    return r.json();
+    if (missing && response.status === 404) return null;
+    if (!response.ok) throw new Error("GitHub " + response.status);
+    return response.json();
   }
   async function read(base: string, path: string) {
-    if (!allowedPath(path)) throw Error("Outside workspace");
+    if (!allowedPath(path)) throw new Error("Outside workspace");
     const result = await api(
-      "/contents/" +
-        path.split("/").map(encodeURIComponent).join("/") +
-        "?ref=" +
-        sha.parse(base),
+      "/contents/" + path.split("/").map(encodeURIComponent).join("/") + "?ref=" + sha.parse(base),
       undefined,
       "GET",
       true,
@@ -50,101 +107,194 @@ export function github(token: string) {
       .object({
         type: z.literal("file"),
         encoding: z.literal("base64"),
-        content: z.string().max(500000),
+        content: z.string().max(500_000),
       })
       .parse(result);
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-      Buffer.from(file.content, "base64"),
+      Uint8Array.from(atob(file.content), (character) => character.codePointAt(0) ?? 0),
     );
   }
-  async function deploymentUrl(
-    expected: string,
-    environment: "preview" | "production",
-  ) {
+
+  async function deployment(expected: string, environment: "preview" | "production") {
     const deployments = z
       .array(
         z.object({
-          id: z.number(),
+          id: z.int(),
           sha,
           environment: z.string(),
           creator: z.object({ login: z.string() }).nullable(),
         }),
       )
-      .parse(await api("/deployments?sha=" + expected + "&per_page=100"));
-    const deployment = deployments.find(
+      .parse(await api("/deployments?sha=" + sha.parse(expected) + "&per_page=100"));
+    const match = deployments.find(
       (d) =>
         d.sha === expected &&
         d.environment.toLowerCase() === environment &&
         d.creator?.login === "vercel[bot]",
     );
-    let preview: string | null = null;
-    if (deployment) {
-      const [status] = z
-        .array(
-          z.object({
-            state: z.string(),
-            environment_url: z.string().nullish(),
-          }),
-        )
-        .parse(
-          await api("/deployments/" + deployment.id + "/statuses?per_page=1"),
-        );
-      if (
-        status?.state === "success" &&
-        status.environment_url &&
-        /^https:\/\/[a-z0-9-]+\.vercel\.app\/?$/.test(status.environment_url)
-      )
-        preview = status.environment_url;
-    }
-    return preview;
+    if (!match) return { url: null, failed: false };
+    const [status] = z
+      .array(z.object({ state: z.string(), environment_url: z.string().nullish() }))
+      .parse(await api("/deployments/" + match.id + "/statuses?per_page=1"));
+    const url = status?.environment_url;
+    return {
+      url:
+        status?.state === "success" && url && /^https:\/\/[a-z0-9-]+\.vercel\.app\/?$/.test(url)
+          ? url
+          : null,
+      failed: failures.has(status?.state ?? ""),
+    };
   }
+
+  async function scopedPull(id: string, number: number, expected?: string, close = false) {
+    const route = "/pulls/" + z.int().positive().parse(number);
+    const pr = pullState.parse(
+      close ? await api(route, { state: "closed" }, "PATCH") : await api(route),
+    );
+    if (expected !== undefined && pr.head.sha !== expected) throw new Error("PR changed");
+    if (pr.number !== number || pr.head.ref !== branchName(id))
+      throw new Error("Unexpected pull request");
+    return pr;
+  }
+
   async function review(id: string, number: number, expected: string) {
-    const pr = prSchema.parse(await api("/pulls/" + number));
-    if (pr.head.ref !== "poppy/" + id || pr.head.sha !== expected)
-      throw Error("PR changed");
+    return checksFor(pull.parse(await scopedPull(id, number, expected)));
+  }
+
+  async function checksFor(pr: z.infer<typeof pull>) {
+    const {
+      number,
+      head: { sha: expected },
+    } = pr;
+    const [statusData, runData, preview] = await Promise.all([
+      api("/commits/" + expected + "/status"),
+      api("/commits/" + expected + "/check-runs?per_page=100"),
+      deployment(expected, "preview"),
+    ]);
     const statuses = z
-      .object({
-        state: z.string(),
-        statuses: z.array(
-          z.object({ context: z.string(), target_url: z.string().nullish() }),
-        ),
-      })
-      .parse(await api("/commits/" + expected + "/status"));
+      .object({ state: z.string(), statuses: z.array(z.unknown()) })
+      .parse(statusData);
     const runs = z
       .object({
-        total_count: z.number(),
+        total_count: z.int(),
         check_runs: z.array(z.object({ conclusion: z.string().nullable() })),
       })
-      .parse(await api("/commits/" + expected + "/check-runs?per_page=100"));
+      .parse(runData);
     const checks = runs.check_runs.map((c) => c.conclusion ?? "pending");
-    if (statuses.statuses.length) checks.push(statuses.state);
-    const preview = await deploymentUrl(expected, "preview");
+    if (statuses.statuses.length > 0) checks.push(statuses.state);
     return {
       number,
       head: expected,
-      preview,
+      preview: preview.url,
+      failed: preview.failed || checks.some((c) => failures.has(c)),
       ready:
-        preview !== null &&
+        preview.url !== null &&
         runs.total_count === runs.check_runs.length &&
         canPublish(pr.state, pr.head.sha, expected, checks),
     };
   }
+
+  async function buildTree(base: string, tree: string, changes: Change[]) {
+    const groups = new Map<string, Change[]>();
+    for (const edit of changes) groups.set(edit.path, [...(groups.get(edit.path) ?? []), edit]);
+    const entries = await Promise.all(
+      Array.from(groups, async ([path, edits]) => {
+        let content = await read(base, path);
+        for (const edit of edits) content = applyChange(content, edit);
+        return {
+          path,
+          type: "blob",
+          mode: "100644",
+          ...(content === null ? { sha: null } : { content }),
+        };
+      }),
+    );
+    const next = ref.parse(await api("/git/trees", { base_tree: sha.parse(tree), tree: entries }));
+    if (next.sha === tree) throw new Error("No changes");
+    return next.sha;
+  }
+
+  async function recover(head: string, base: string, tree: string) {
+    const commit = z
+      .object({ sha, parents: z.array(ref).length(1), tree: ref })
+      .parse(await api("/git/commits/" + head));
+    if (commit.sha !== head || commit.tree.sha !== tree || commit.parents[0]?.sha !== base)
+      throw new Error("Branch changed");
+    return head;
+  }
+
+  async function propose(
+    id: string,
+    base: string,
+    tree: string,
+    changes: Change[],
+    existing?: number,
+  ) {
+    const head = branchName(id);
+    const pr =
+      existing === undefined
+        ? z
+            .array(pull)
+            .max(1)
+            .parse(
+              await api(
+                "/pulls?state=all&head=" + encodeURIComponent("hasparus:" + head) + "&per_page=2",
+              ),
+            )[0]
+        : pull.parse(await scopedPull(id, existing));
+    if (pr && pr.head.ref !== head) throw new Error("Unexpected branch");
+    const next = await buildTree(sha.parse(base), tree, changes);
+    if (pr && (existing === undefined || pr.head.sha !== base)) {
+      return { number: pr.number, head: await recover(pr.head.sha, base, next) };
+    }
+    const previous = pr
+      ? null
+      : branch.nullable().parse(await api("/git/ref/heads/" + head, undefined, "GET", true));
+    let revision: string;
+    if (previous) {
+      revision = await recover(previous.object.sha, base, next);
+    } else {
+      const commit = ref.parse(
+        await api("/git/commits", { tree: next, parents: [base], message: title }),
+      );
+      revision = commit.sha;
+      if (pr) {
+        const pushed = branch.parse(
+          await api("/git/refs/heads/" + head, { sha: revision, force: false }, "PATCH"),
+        );
+        if (pushed.object.sha !== revision) throw new Error("Branch changed");
+        return { number: pr.number, head: revision };
+      }
+      await api("/git/refs", { ref: "refs/heads/" + head, sha: revision });
+    }
+    const created = pull.parse(await api("/pulls", { base: "main", head, title }));
+    if (created.head.ref !== head || created.head.sha !== revision)
+      throw new Error("Unexpected pull request");
+    return { number: created.number, head: revision };
+  }
+
   return {
     read,
-    deploymentUrl,
     review,
-    async snapshot() {
+    propose,
+    async diff(from: string, to: string) {
+      const data = await api("/compare/" + sha.parse(from) + "..." + sha.parse(to));
+      return formatDiff(comparison.parse(data), from, to);
+    },
+    async deploymentUrl(expected: string, environment: "preview" | "production") {
+      return (await deployment(expected, environment)).url;
+    },
+    async snapshot(version?: string) {
       const commit = z
         .object({ sha, commit: z.object({ tree: ref }) })
-        .parse(await api("/commits/main"));
+        .parse(await api("/commits/" + (version === undefined ? "main" : sha.parse(version))));
+      if (version && commit.sha !== version) throw new Error("Unexpected snapshot");
       const tree = z
         .object({
           truncated: z.literal(false),
           tree: z.array(z.object({ path: z.string(), mode: z.string() })),
         })
-        .parse(
-          await api("/git/trees/" + commit.commit.tree.sha + "?recursive=1"),
-        );
+        .parse(await api("/git/trees/" + commit.commit.tree.sha + "?recursive=1"));
       return {
         base: commit.sha,
         tree: commit.commit.tree.sha,
@@ -153,49 +303,19 @@ export function github(token: string) {
           .map((e) => e.path),
       };
     },
-    async propose(id: string, base: string, tree: string, changes: Change[]) {
-      const files = new Map<string, string | null>();
-      for (const c of changes) {
-        const old = files.has(c.path)
-          ? (files.get(c.path) ?? null)
-          : await read(base, c.path);
-        files.set(c.path, applyChange(old, c));
-      }
-      const next = ref.parse(
-        await api("/git/trees", {
-          base_tree: tree,
-          tree: [...files].map(([path, content]) => ({
-            path,
-            type: "blob",
-            mode: "100644",
-            ...(content === null ? { sha: null } : { content }),
-          })),
-        }),
-      );
-      const title = "Poppy · zmiany w witrynie Iramako";
-      const commit = ref.parse(
-        await api("/git/commits", {
-          tree: next.sha,
-          parents: [base],
-          message: title,
-        }),
-      );
-      const head = "poppy/" + id;
-      await api("/git/refs", { ref: "refs/heads/" + head, sha: commit.sha });
-      const pr = prSchema.parse(
-        await api("/pulls", { base: "main", head, title }),
-      );
-      return { number: pr.number, head: commit.sha };
+    async close(id: string, number: number, expected: string) {
+      const pr = await scopedPull(id, number, expected);
+      if (pr.state === "closed" && pr.merged === false) return;
+      if (pr.state !== "open" || pr.merged) throw new Error("Cannot close merged PR");
+      const closed = await scopedPull(id, number, expected, true);
+      if (closed.state !== "closed" || closed.merged !== false) throw new Error("PR not closed");
     },
     async publish(id: string, number: number, expected: string) {
-      if (!(await review(id, number, expected)).ready)
-        throw Error("Checks pending");
+      const pr = await scopedPull(id, number, expected);
+      if (pr.state === "closed" && pr.merged === true) return;
+      if (!(await checksFor(pull.parse(pr))).ready) throw new Error("Checks pending");
       z.object({ merged: z.literal(true) }).parse(
-        await api(
-          "/pulls/" + number + "/merge",
-          { sha: expected, merge_method: "squash" },
-          "PUT",
-        ),
+        await api("/pulls/" + number + "/merge", { sha: expected, merge_method: "squash" }, "PUT"),
       );
     },
   };

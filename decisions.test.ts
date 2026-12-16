@@ -1,37 +1,50 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
-import { decision, incoming, replyAddress, validTicket } from "./decisions.ts";
+import { test } from "node:test";
+
+import { sessions, digest, random } from "./auth.ts";
+import { interpretReply, incoming, replyAddress, validTicket } from "./decisions.ts";
 import { receive } from "./poppy.ts";
 import { renderReview } from "./review.ts";
-import { picture } from "./shots.ts";
-import { auth, digest, random } from "./auth.ts";
+import { captureUrl, passed, picture } from "./shots.ts";
 const sender = "irena@example.net",
   inbox = "poppy@example.org",
   token = random();
-test("only explicit decisions count, never a quote, qualification, or model output", () => {
-  for (const phrase of [
-    "Zatwierdzam",
-    "zatwierdzam!",
-    "Approve",
-    "Opublikuj.",
-    "Zatwierdzam\n\n> Raport",
-    "Approved\n\nOn Monday Poppy wrote:\n> x",
-  ])
-    assert.equal(decision(phrase), "approve");
-  assert.equal(decision("Odrzucam"), "reject");
-  for (const phrase of [
-    null,
+test("advance approval requires explicit authorization and concrete conditions", async () => {
+  const text = "Zatwierdzam, ale zmień cenę na 70 zł";
+  for (const permission of ["conditional", "hold", "approve"]) {
+    const intent = await interpretReply("UNO", text, "", async ({ mode }) =>
+      mode === "interpret"
+        ? { intent: "conditional", conditions: ["Cena 70 zł"], request: "Zmień cenę" }
+        : { permission },
+    );
+    assert.deepEqual(intent, {
+      kind: "revise",
+      request: "Zmień cenę\nCena 70 zł",
+      authorized: permission === "conditional",
+    });
+  }
+});
+test("disagreement or unresolved conditions cannot authorize a merge", async () => {
+  for (const conditions of [[], ["poczekaj"]]) {
+    const intent = await interpretReply("UNO", "Poczekaj", "", async ({ mode }) =>
+      mode === "interpret"
+        ? { intent: "approve", conditions, request: "" }
+        : { permission: "hold" },
+    );
+    assert.equal(intent.kind, "clarify");
+  }
+});
+test("natural replies can authorize a PR without keywords", async () => {
+  const intent = await interpretReply(
+    "UNO",
+    "Możesz już wrzucić na stronę.",
     "",
-    "> Zatwierdzam",
-    "Zatwierdzam?",
-    "Nie zatwierdzam",
-    "Zatwierdzam\npo zmianach",
-    "Approved but wait",
-    "Tak",
-    "OK",
-    "Odrzucam lub zatwierdzam",
-  ])
-    assert.equal(decision(phrase), undefined);
+    async ({ mode }) =>
+      mode === "interpret"
+        ? { intent: "approve", conditions: [], request: "" }
+        : { permission: "approve" },
+  );
+  assert.deepEqual(intent, { kind: "decide", choice: "approve" });
 });
 test("only the exact authenticated reply address identifies a ticket", async () => {
   const to = replyAddress(inbox, token);
@@ -46,16 +59,11 @@ test("only the exact authenticated reply address identifies a ticket", async () 
   ].join("\r\n");
   const job = await receive(msg, sender, to, inbox, [sender]);
   assert.equal(job?.token, token);
-  assert.equal(decision(job?.text ?? null), "approve");
+  assert.equal(job.text, "Zatwierdzam");
+  assert.equal((await receive(msg, sender, inbox, inbox, [sender]))?.token, undefined);
   assert.equal(
-    (await receive(msg, sender, inbox, inbox, [sender]))?.token,
-    undefined,
-  );
-  assert.equal(
-    await receive(msg.replace("dkim=pass", "dkim=fail"), sender, to, inbox, [
-      sender,
-    ]),
-    undefined,
+    await receive(msg.replace("dkim=pass", "dkim=fail"), sender, to, inbox, [sender]),
+    null,
   );
 });
 test("email approvals expire and are bound to sender and version", () => {
@@ -82,70 +90,44 @@ test("Markdown stays inert beside the real decision controls", async () => {
   assert.match(page, /<h2>Zmiany<\/h2>/);
   assert.match(page, /<strong>UNO<\/strong>/);
   assert.doesNotMatch(page, /<script|href="https:\/\/bad|<form>/);
-  for (const part of [
-    "before?id=abc",
-    "after?id=abc",
-    'value="approve"',
-    'value="reject"',
-  ])
+  for (const part of ["before?id=abc", "after?id=abc", 'value="approve"', 'value="reject"'])
     assert.ok(page.includes(part));
 });
-test("screenshots use verified origins and private cache", async (t) => {
-  const bytes = new Uint8Array([0xff, 0xd8, 0xff]);
-  const mock = {
-    get: async () => null,
-    put: async () => {},
-  } as unknown as R2Bucket;
-  const config = { SHOTS: mock, CF_ACCOUNT: "a", RENDER_TOKEN: "fake" };
-  const head = "f".repeat(40);
-  const resolve = async () => "https://demo.vercel.app";
-  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
-    assert.match(url, /api.cloudflare.com/);
-    assert.equal(
-      JSON.parse(String(init.body)).url,
-      "https://demo.vercel.app/produkty/uno",
-    );
-    return new Response(bytes, { headers: { "Content-Type": "image/jpeg" } });
-  });
-  await assert.rejects(picture(config, head, "//evil.example", resolve));
-  await assert.rejects(
-    picture(config, head, "/", async () => "https://evil.example"),
-  );
-  const image = await picture(config, head, "/produkty/uno", resolve);
+test("review images come only from the verified artifact store", async () => {
+  const bytes = new Uint8Array([255, 216, 255]);
+  const mock = { get: async () => ({ body: bytes }) };
+  assert.throws(() => captureUrl("https://test.vercel.app", "//evil.example"));
+  assert.throws(() => captureUrl("https://evil.example", "/"));
+  const image = await picture(mock, "f".repeat(40), "after");
   assert.match(image.headers.get("Cache-Control") ?? "", /private/);
   assert.deepEqual(new Uint8Array(await image.arrayBuffer()), bytes);
 });
+test("visual signoff requires a working mobile page", () => {
+  const metrics = { width: 390, text: "UNO", status: 200, errors: [] };
+  assert.ok(passed(metrics, true));
+  assert.ok(!passed(metrics, false));
+  for (const change of [{ width: 800 }, { text: "" }, { status: 500 }, { errors: ["exception"] }])
+    assert.ok(!passed({ ...metrics, ...change }, true));
+});
+const req = (token: string) =>
+  new Request("https://example.org", { headers: { cookie: "__Host-poppy=" + token } });
 test("multiple sessions, revocation and expiry are checked on each request", async () => {
-  const storage = new Map<string, unknown>();
-  const env = {
-    ORIGIN: "https://example.org",
-    DEVICES: JSON.stringify({
-      a: { email: sender, expires: 1 },
-      b: { email: sender, expires: 1 },
-    }),
-  };
-  const login = auth(storage as unknown as DurableObjectStorage, env, [sender]);
-  const devices = [random(), random()];
-  const req = (token: string) =>
-    new Request(env.ORIGIN, { headers: { cookie: "__Host-poppy=" + token } });
-  for (const [i, key] of ["a", "b"].entries()) {
+  const storage = new Map<
+    string,
+    { key: string; expires: number } | { invite: string; email: string }
+  >();
+  const slots = { a: { email: sender, expires: 1 }, b: { email: sender, expires: 1 } };
+  const lookup = { get: async (key: string) => storage.get(key) };
+  const user = sessions(lookup, slots, [sender]);
+  const devices = { a: random(), b: random() };
+  for (const [key, device] of Object.entries(devices)) {
     storage.set(key, { invite: key, email: sender });
-    storage.set("session:" + (await digest(devices[i]!)), {
-      key,
-      expires: Date.now() + 60000,
-    });
-    assert.equal(await login.user(req(devices[i]!)), sender);
+    storage.set("session:" + (await digest(device)), { key, expires: Date.now() + 60_000 });
+    assert.equal(await user(req(device)), sender);
   }
-  const rotated = auth(
-    storage as unknown as DurableObjectStorage,
-    { ...env, DEVICES: JSON.stringify({ b: { email: sender, expires: 1 } }) },
-    [sender],
-  );
-  assert.equal(await rotated.user(req(devices[0]!)), undefined);
-  assert.equal(await rotated.user(req(devices[1]!)), sender);
-  storage.set("session:" + (await digest(devices[1]!)), {
-    key: "b",
-    expires: 1,
-  });
-  assert.equal(await rotated.user(req(devices[1]!)), undefined);
+  const rotated = sessions(lookup, { b: slots.b }, [sender]);
+  assert.equal(await rotated(req(devices.a)), null);
+  assert.equal(await rotated(req(devices.b)), sender);
+  storage.set("session:" + (await digest(devices.b)), { key: "b", expires: 1 });
+  assert.equal(await rotated(req(devices.b)), null);
 });
