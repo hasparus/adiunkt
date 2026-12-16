@@ -5,6 +5,7 @@ import { Html, BrowserHost } from "effect/ui/html";
 import { Accordion, AccordionItem } from "effect/ui/kit";
 import { createRoot } from "react-dom/client";
 
+import { Lens } from "./lens.tsx";
 import { markdown } from "./markdown.ts";
 
 const figure = document.querySelector("figure");
@@ -15,6 +16,7 @@ if (figure) {
   }));
   createRoot(figure).render(
     <Lightbox.Root itemIds={shots.map((shot) => shot.label)}>
+      <Lens />
       {shots.map(({ src, label }) => (
         <Lightbox.Trigger key={label} itemId={label} aria-label={"Powiększ: " + label}>
           <small>{label}</small>

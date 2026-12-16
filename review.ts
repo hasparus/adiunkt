@@ -43,7 +43,7 @@ function icon(selector: string, paths: typeof ViewIcon) {
 const css = `
 *{box-sizing:border-box}
 body{margin:0;color:#242821;background:#fff;font:16px/1.5 system-ui,sans-serif}
-main{width:min(100% - 40px,520px);margin:auto;padding:16px 0 calc(120px + env(safe-area-inset-bottom));overflow-wrap:anywhere}
+main{width:min(100% - 40px,520px);margin:auto;padding:16px 0 calc(158px + env(safe-area-inset-bottom));overflow-wrap:anywhere}
 header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:20px;color:#434940;font-weight:600}
 button,a{font:inherit;color:inherit;cursor:pointer;background:none;padding:0;border:0;text-decoration:none}
 button{min-height:44px;min-width:44px}
@@ -57,15 +57,45 @@ figure img{display:block;width:100%;aspect-ratio:390/844;border-radius:8px}
 .report h2{margin:0;font-weight:500}
 .report button{display:flex;align-items:center;flex-direction:row-reverse;justify-content:space-between;width:100%;--size:18px}
 .report button[aria-expanded=true]::before{transform:rotate(180deg)}
-footer{position:fixed;inset:auto 0 0;background:linear-gradient(transparent,white 22%);padding:30px 0 calc(10px + env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(4,min(23%,90px));justify-content:center;align-items:end}
-footer>a,footer>button,button[value=approve],header button{display:grid;place-items:center;justify-self:center;width:50px;height:50px;border-radius:50%}
-footer>a{margin-bottom:18px}
+footer{position:fixed;inset:auto 0 calc(32px + env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:center;gap:clamp(8px,3vw,16px);pointer-events:none}
+footer :is(a,button,aside){pointer-events:auto}
+footer>a,footer>button,button[value=approve],header button{display:grid;place-items:center;width:50px;height:50px;border-radius:50%}
 header button{width:44px;height:44px;margin-right:-10px}
-footer>button,button[value=reject]{color:#954435}
-button[value=approve]{--size:28px;color:white;background:#254e39;margin:auto}
-footer aside{position:fixed;inset:auto 0 calc(94px + env(safe-area-inset-bottom));width:min(92%,460px);background:white;padding:16px;text-align:center;border:1px solid #deded8;border-radius:12px}
-footer>a:hover,footer>button:hover,header button:hover{background:#f5f6f3}
-button[value=approve]:hover{background:#183723}
+footer>a,footer>button,button[value=approve]{
+ position:relative;
+ border:1px solid #ffffff99;
+ background:linear-gradient(145deg,#fff9,#f4f6f342 55%,#fff8),#f7f8f578;
+ box-shadow:0 0 0 1px #2835291c,0 5px 14px #1e301f15,inset 0 1px 2px #fff,inset 0 -2px 4px #2b3c2a15;
+ -webkit-backdrop-filter:blur(10px) saturate(135%);
+ backdrop-filter:blur(10px) saturate(135%);
+}
+footer>a{bottom:27px}
+footer>button,button[value=reject]{color:#953d29}
+button[value=approve]{--size:29px;width:57px;height:57px;color:white;background:linear-gradient(145deg,#72a68c99,#18453188 65%,#447b6277),#174630df;box-shadow:0 0 0 1px #16382642,0 6px 16px #16382630,inset 0 1px 3px #ffffff94,inset 0 -2px 5px #0e2e2059}
+footer aside{position:fixed;inset:auto 0 calc(134px + env(safe-area-inset-bottom));width:min(92%,460px);background:white;padding:16px;text-align:center;border:1px solid #deded8;border-radius:12px}
+footer :is(a,button:not([value=reject]))::after{
+ content:"";position:absolute;inset:-1px;border-radius:inherit;pointer-events:none;
+ background:conic-gradient(from -45deg,#fff,transparent 58deg,#162d211a 100deg,#ffffffb3 162deg,transparent 222deg,#20342421 270deg,#fff);
+ mask:radial-gradient(closest-side,transparent calc(100% - 2px),black calc(100% - .8px));
+}
+@media (prefers-reduced-motion:no-preference){
+ footer :is(a,button){transition:transform 150ms ease-out}
+ footer :is(a,button)::after{transition:rotate 280ms ease-out}
+ footer :is(a,button):hover::after{rotate:42deg}
+ footer :is(a,button):active::after{rotate:78deg}
+ footer :is(a,button):active{transform:translateY(-3px) scale(1.04)}
+ @supports (animation-timeline:scroll()){
+  @keyframes reflect{from{transform:rotate(-18deg)}to{transform:rotate(62deg)}}
+  footer :is(a,button)::after{animation:reflect linear both;animation-timeline:scroll(root)}
+ }
+}
+@supports (backdrop-filter:url("#lens")){
+ body:has(#lens) footer :is(a,button:not([value=reject])){backdrop-filter:blur(3px) url("#lens") saturate(135%)}
+}
+@media (prefers-reduced-transparency:reduce){
+ footer :is(button,a){background-color:white;backdrop-filter:none!important}
+ button[value=approve]{background-color:#174630}
+}
 :focus-visible{outline:2px solid #47745b;outline-offset:2px}
 .viewer{position:fixed;inset:0;background:#191a18;color:white;z-index:5}
 .slides{height:100%;display:flex}
@@ -188,7 +218,7 @@ function view(h: Html.H<never>, state: State, agent: string) {
   );
 }
 
-export async function renderReview(state: State, agent = "anointed") {
+export async function renderReview(state: State, agent = "adiunkt") {
   const App = Html.component({
     name: "Review",
     model: Schema.Struct({}),
