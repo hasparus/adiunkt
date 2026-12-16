@@ -1,5 +1,11 @@
 import * as Lightbox from "@ramka/react/lightbox";
+import { Effect, Layer, Schema } from "effect";
+import { UiSchema } from "effect/ui";
+import { Html, BrowserHost } from "effect/ui/html";
+import { Accordion, AccordionItem } from "effect/ui/kit";
 import { createRoot } from "react-dom/client";
+
+import { markdown } from "./markdown.ts";
 
 const figure = document.querySelector("figure");
 if (figure) {
@@ -38,4 +44,39 @@ if (figure) {
       </Lightbox.Portal>
     </Lightbox.Root>,
   );
+}
+
+const report = document.querySelector<HTMLElement>(".report");
+const source = report?.dataset.report;
+if (report && source) {
+  const fields = { open: Schema.Array(Schema.String) };
+  const Message = UiSchema.TaggedEnum({ Toggle: fields });
+  const Details = Html.component({
+    name: "Details",
+    model: Schema.Struct(fields),
+    message: Message,
+  }).make({
+    init: () => ({ open: [] }),
+    update: { Toggle: (_, message) => ({ open: message.open }) },
+    view: (h, model) =>
+      Accordion(h, {
+        props: { value: model.open },
+        onEmit: { Toggled: ({ value }) => Message.Toggle({ open: value }) },
+        view: (accordion) =>
+          accordion.root(h.div).children(
+            AccordionItem(h, {
+              props: { value: "report", index: 0 },
+              view: (item) =>
+                item
+                  .root(h.div)
+                  .children(
+                    item.header(h.h2).children(item.trigger(h.button).children("Szczegóły")),
+                    item.panel(h.div)?.children(...markdown(h, source)),
+                  ),
+            }),
+          ),
+      }),
+  });
+  report.replaceChildren();
+  Effect.runFork(Layer.launch(BrowserHost.mount(Details, {}, report)));
 }

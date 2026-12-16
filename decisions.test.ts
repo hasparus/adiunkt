@@ -139,3 +139,11 @@ test("multiple sessions, revocation and expiry are checked on each request", asy
   storage.set("session:" + (await digest(devices.b)), { key: "b", expires: 1 });
   assert.equal(await rotated(req(devices.b)), null);
 });
+test("review header identifies the configured agent and escapes its name", async () => {
+  const state = { signedIn: true } as const;
+  assert.match(await (await renderReview(state)).text(), /<header>paul<form/);
+  assert.match(
+    await (await renderReview(state, "Adiunkt & Co")).text(),
+    /<header>Adiunkt &amp; Co<form/,
+  );
+});

@@ -16,7 +16,7 @@ import { replyAddress, type Prompt } from "./decisions.ts";
 import { github } from "./github.ts";
 import { receive, type Job } from "./poppy.ts";
 import { preamble } from "./prompts.ts";
-import { renderReview } from "./review.ts";
+import { renderReview as renderPage } from "./review.ts";
 import { picture } from "./shots.ts";
 import { inspectReview, type CheckInput } from "./verification.ts";
 import { Workflow } from "./workflow.ts";
@@ -34,6 +34,7 @@ interface Env {
   PI_LOGIN: string;
   GITHUB_TOKEN: string;
   ORIGIN: string;
+  AGENT_NAME?: string;
   DEVICES: string;
   SHOTS: R2Bucket;
   BROWSER: BrowserWorker;
@@ -181,6 +182,8 @@ export class Poppy extends DurableObject<Env> {
     return true;
   }
   async web(req: Request) {
+    const renderReview = async (state: Parameters<typeof renderPage>[0]) =>
+      renderPage(state, this.env.AGENT_NAME);
     const { env } = this,
       url = new URL(req.url);
 
@@ -238,7 +241,8 @@ export class Poppy extends DurableObject<Env> {
         return await renderReview({
           working: true,
           subject: r.subject,
-          problem: "Podgląd jest niedostępny. Odśwież stronę lub odpowiedz na e-mail od Poppy.",
+          problem:
+            "Podgląd jest niedostępny. Odśwież stronę lub odpowiedz na e-mail w sprawie zmian.",
         });
       return await renderReview({
         ...checks,

@@ -23,6 +23,9 @@ importers:
       '@earendil-works/pi-schema':
         specifier: ~1.10.0
         version: 1.10.0
+      '@hugeicons/core-free-icons':
+        specifier: ^4.5.0
+        version: 4.5.0
       '@ramka/react':
         specifier: ^0.1.1
         version: 0.1.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -641,6 +644,9 @@ packages:
 
   '@hexagon/base64@1.1.28':
     resolution: {integrity: sha512-lhqDEAvWixy3bZ+UOYbPwUbBkwBq5C1LAJ/xPC8Oi+lL54oyakv/npbA0aU2hgCsx/1NUd4IBvV03+aUBWxerw==}
+
+  '@hugeicons/core-free-icons@4.5.0':
+    resolution: {integrity: sha512-rtYzoqplxsB+pY9FRMkSb3CC8wCQkI8yNcBv4b1323SyYbQHpghK4hn4Mg7RxvA8hPtDka0aPXnyz/iZRzCn9w==}
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -3578,6 +3584,8 @@ snapshots:
       - '@typescript/native'
 
   '@hexagon/base64@1.1.28': {}
+
+  '@hugeicons/core-free-icons@4.5.0': {}
 
   '@humanfs/core@0.19.2':
     dependencies:
