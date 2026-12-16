@@ -131,7 +131,7 @@ test("review form pins the reviewed commit and escapes email subjects", async ()
   const state = {
     head: "a".repeat(40),
     ready: true,
-    number: 12,
+    replyTo: "poppy+test@example.org",
     preview: "https://preview.vercel.app",
     subject: "<script>alert(1)</script>",
   };

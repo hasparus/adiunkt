@@ -81,12 +81,17 @@ test("Markdown stays inert beside the real decision controls", async () => {
       subject: "Nowy produkt",
       report:
         "## Zmiany\n- **UNO**\n\n<form><script>alert(1)</script></form>\n\n[Kliknij](https://bad.example)",
-      number: 1,
+      replyTo: replyAddress(inbox, token),
       head: "b".repeat(40),
       ready: true,
       preview: "https://demo.vercel.app",
     })
   ).text();
+  assert.ok(
+    page.includes(
+      'href="mailto:' + replyAddress(inbox, token) + '?subject=Re%3A%20Nowy%20produkt"',
+    ),
+  );
   assert.match(page, /<h2>Zmiany<\/h2>/);
   assert.match(page, /<strong>UNO<\/strong>/);
   assert.doesNotMatch(page, /<script|href="https:\/\/bad|<form>/);

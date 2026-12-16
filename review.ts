@@ -4,7 +4,7 @@ import { marked, type Token, type Tokens } from "marked";
 
 type State =
   | {
-      number: number;
+      replyTo: string;
       head: string;
       ready: boolean;
       preview: string | null;
@@ -22,41 +22,27 @@ type State =
 
 const css = `
 * { box-sizing: border-box }
-body { margin: 0; color: #233c32; background: #faf8f1; font: 16px/1.5 system-ui, sans-serif }
-main { width: min(100% - 40px, 580px); margin: clamp(16px,2.5vh,48px) auto; overflow-wrap: anywhere }
-header, footer, figcaption { display: flex; gap: 12px; align-items: center; justify-content: space-between; font-size: 14px }
-header { border-bottom: 1px solid #d5dacd; padding-bottom: 16px; margin-bottom: 24px }
-header strong, h1 { font: normal 30px Georgia, serif; letter-spacing: -.04em }
-header span { color: #98442b; font-weight: 600 }
-header span:before { content: "✳︎"; margin-right: 6px }
-h1 { font-size: clamp(32px, 7vw, 46px); text-wrap: balance; margin: 6px 0 12px }
-p { margin: 10px 0; text-wrap: pretty }
-small { color: #42664d; font-weight: 600; font-size: 14px }
-a { color: inherit; text-underline-offset: 4px }
-:is(button, section>a, summary) { cursor: pointer; min-height: 46px; font: 600 16px/1.35 system-ui }
-button, section>a { display: block; width: 100%; padding: 14px; text-align: center; text-decoration: none; border: 1px solid #234635; border-radius: 30px }
-button { color: white; background: #234635 }
-section { margin: 20px 0 10px }
-figure { margin: 10px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
-figure a { text-decoration: none }
-img { display: block; margin-top: 6px; width: 100%; aspect-ratio: 390/844; background: #efede2; border: 1px solid #d5dacd; border-radius: 12px; font-size: 14px }
-figcaption { grid-column: 1/-1; color: #516458 }
-details[open] { background: #eeeee3; padding: 14px 18px; border-radius: 14px; margin-top: 18px }
-article > :first-child { margin-top: 0 }
-article > :last-child { margin-bottom: 0 }
-h2 { font: 650 16px system-ui; margin: 14px 0 8px }
-ul,ol { padding-left: 1.2em; margin: 8px 0 }
-li+li { margin-top: 5px }
-li::marker { color: #934a31 }
-aside { color: #42584a; font-size: 15px; margin: 18px 0 }
-summary { color: #684636; padding: 12px 0; font-size: 14px; font-weight: 500 }
-main > details summary { color: #234635; font-size: 16px; font-weight: 600 }
-button[value=reject] { background: transparent; color: #863716; border-color: #863716 }
-footer { margin-top: 20px; border-top: 1px solid #d5dacd; color: #516458 }
-footer button { background: none; color: inherit; width: auto; font-size: 14px; border: none; padding: 6px; font-weight: 500 }
-section>a:hover, button[value=approve]:hover { background: #385b46; color: white }
-button[value=reject]:hover { background: #863716; color: white }
-:focus-visible { outline: 3px solid #ad522d; outline-offset: 3px }
+body { margin: 0; color: #242820; background: #fff; font: 16px/1.5 system-ui, sans-serif }
+main { width: min(100% - 40px, 460px); margin: clamp(24px, 5vh, 60px) auto; overflow-wrap: anywhere }
+h1 { margin: 0; font: 500 24px/1.2 system-ui; letter-spacing: -.035em; text-wrap: balance }
+h2 { font-size: 16px }
+p { margin: 8px 0; text-wrap: pretty }
+a { color: inherit; text-underline-offset: 3px; text-decoration-thickness: 1px }
+figure { margin: 20px 0 0; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px }
+figure a { text-decoration: none; color: #62675e }
+img { display: block; width: 100%; aspect-ratio: 390/844; margin-top: 4px }
+nav, section, footer { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; column-gap: 12px; font-size: 14px }
+nav { margin-bottom: 12px }
+nav a, section a, summary, button { display: inline-block; cursor: pointer; padding: 12px 0; font: inherit }
+summary { text-decoration: underline; text-underline-offset: 3px }
+details[open] { width: 100% }
+button { border: 0; color: inherit; background: transparent }
+button[value] { padding: 12px 18px; border-radius: 6px; background: #233c32; color: white; font-weight: 500 }
+button[value=reject] { background: #873518 }
+footer { color: #676b63; margin-top: 18px; font-size: 13px }
+footer summary { text-decoration: none }
+footer details[open] { color: #242820; font-size: 16px }
+:focus-visible { outline: 2px solid #ad522d; outline-offset: 3px }
 `;
 
 function isList(t: Token): t is Tokens.List {
@@ -108,54 +94,34 @@ function comparison(h: Html.H<never>, id: string) {
         h.img.attr("src", url).attr("alt", "Powiększ widok strony: " + label),
       );
   }
-  return h.figure(
-    shot("before", "Przed zmianami"),
-    shot("after", "Po zmianach"),
-    h.figcaption("Dotknij zdjęcia, żeby je powiększyć."),
-  );
+  return h.figure(shot("before", "Przed"), shot("after", "Po"));
 }
 
-function choice(h: Html.H<never>, head: string, subject: string) {
+function decision(h: Html.H<never>, head: string, choice: "approve" | "reject", label: string) {
   return h.form
     .attr("method", "post")
     .children(
       h.input.attr("type", "hidden").attr("name", "head").value(head),
-      h.button
-        .attr("type", "submit")
-        .attr("name", "choice")
-        .attr("value", "approve")
-        .children("Opublikuj na iramako.pl"),
-      h.aside("Chcesz coś poprawić? Odpowiedz na wiadomość od Poppy i opisz zmianę."),
-      h.details(
-        h.summary("Zrezygnuj z tych zmian"),
-        h.p("Poppy zamknie propozycję „", subject, "”. Strona pozostanie bez zmian."),
-        h.button
-          .attr("type", "submit")
-          .attr("name", "choice")
-          .attr("value", "reject")
-          .children("Odrzuć propozycję"),
-      ),
+      h.button.attr("type", "submit").attr("name", "choice").attr("value", choice).children(label),
     );
 }
 
 function view(h: Html.H<never>, state: State) {
-  const brand = h.header(h.strong("iramako"), h.span("Poppy"));
-  const footer = h.footer(
-    h.a.attr("href", "https://iramako.pl/").children("iramako.pl"),
-    h.form.attr("action", "/logout").attr("method", "post").children(h.button("Wyloguj się")),
-  );
+  const logout = h.form
+    .attr("action", "/logout")
+    .attr("method", "post")
+    .children(h.button("Wyloguj się"));
+  const footer = h.footer(logout);
   if ("signedIn" in state)
     return h.main(
-      brand,
       h.h1("Zalogowano"),
       h.p("Otwórz link z wiadomości od Poppy, aby zobaczyć zmiany."),
       footer,
     );
   if ("rejected" in state)
-    return h.main(brand, h.h1("Propozycja odrzucona"), h.p("Strona pozostaje bez zmian."), footer);
+    return h.main(h.h1("Propozycja odrzucona"), h.p("Strona pozostaje bez zmian."), footer);
   if ("error" in state)
     return h.main(
-      brand,
       h.h1("Nie udało się sprawdzić stanu zmian"),
       h.p("Otwórz najnowszą wiadomość od Poppy lub spróbuj ponownie."),
       h.section(h.a.attr("href", "").children("Sprawdź ponownie")),
@@ -163,7 +129,6 @@ function view(h: Html.H<never>, state: State) {
     );
   if ("merged" in state)
     return h.main(
-      brand,
       h.h1("Zmiany zatwierdzone"),
       h.p("Aktualizacja strony może potrwać kilka minut."),
       footer,
@@ -171,28 +136,42 @@ function view(h: Html.H<never>, state: State) {
   const subject = state.subject.trim() || "Zmiany na stronie";
   const title = h.h1(subject);
   if ("working" in state && state.problem)
-    return h.main(brand, title, h.p("Publikacja wstrzymana"), h.p(state.problem));
+    return h.main(title, h.p("Publikacja wstrzymana"), h.p(state.problem));
   if ("working" in state || !state.ready || !state.preview)
-    return h.main(brand, title, h.p("Poppy sprawdza zmiany. Gdy będą gotowe, dostaniesz e-mail."));
+    return h.main(title, h.p("Poppy sprawdza zmiany. Gdy będą gotowe, dostaniesz e-mail."));
   const preview = new URL(state.preview);
   if (state.route) preview.pathname = state.route;
+  const mailto =
+    "mailto:" +
+    state.replyTo +
+    "?subject=" +
+    encodeURIComponent("Re: " + subject.replaceAll(/[\r\n]/g, " "));
   return h.main(
-    brand,
     title,
     state.summary ? h.p(state.summary) : "",
-    state.report?.trim()
-      ? h.details(h.summary("Szczegóły zmian"), h.article(...markdown(h, state.report)))
-      : "",
     state.id ? comparison(h, state.id) : "",
-    h.section(
+    h.nav(
       h.a
         .attr("href", preview.href)
         .attr("target", "_blank")
         .attr("rel", "noopener noreferrer")
-        .children("Zobacz podgląd strony"),
+        .children("Podgląd strony"),
+      state.report?.trim()
+        ? h.details(h.summary("Szczegóły"), h.article(...markdown(h, state.report)))
+        : "",
     ),
-    choice(h, state.head, subject),
-    footer,
+    h.section(
+      decision(h, state.head, "approve", "Opublikuj"),
+      h.a.attr("href", mailto).children("Odpisz na wiadomość"),
+    ),
+    h.footer(
+      h.details(
+        h.summary("Odrzuć"),
+        h.p("Zamknąć propozycję „", subject, "” bez publikacji?"),
+        decision(h, state.head, "reject", "Tak, odrzuć"),
+      ),
+      logout,
+    ),
   );
 }
 

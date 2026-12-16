@@ -242,6 +242,7 @@ export class Poppy extends DurableObject<Env> {
         });
       return await renderReview({
         ...checks,
+        replyTo: replyAddress(this.env.INBOX, r.token),
         subject: r.subject,
         summary: r.summary,
         report: r.report,
