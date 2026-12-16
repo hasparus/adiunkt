@@ -26,6 +26,7 @@ jobs:
           node-version-file: package.json
           cache: false
       - run: nub install --frozen-lockfile
+      - run: nub audit --audit-level high
       - run: nub run typecheck
       - run: nub run lint
       - run: nub run format:check
