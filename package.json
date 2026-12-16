@@ -1,0 +1,37 @@
+{
+  "name": "adiunkt",
+  "version": "1.0.0",
+  "description": "Email agents for repository tasks",
+  "scripts": {
+    "test": "node --test *.test.ts",
+    "check": "tsc --noEmit",
+    "build": "wrangler deploy --dry-run",
+    "dev": "wrangler dev",
+    "login": "node login.ts"
+  },
+  "type": "module",
+  "private": true,
+  "allowScripts": {
+    "core-js-pure": false,
+    "protobufjs": false
+  },
+  "dependencies": {
+    "@earendil-works/chord": "~1.10.0",
+    "@earendil-works/pi-ai": "~1.10.0",
+    "@earendil-works/pi-durable": "~1.10.0",
+    "@earendil-works/pi-schema": "~1.10.0",
+    "agents": "^0.36.0",
+    "jose": "^6.3.1",
+    "postal-mime": "^4.0.0",
+    "zod": "^4.0.0",
+    "effect": "^4.2.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261001.0",
+    "@types/node": "^24.0.0",
+    "prettier": "^3.6.0",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.100.0"
+  },
+  "packageManager": "nub@0.11.4"
+}

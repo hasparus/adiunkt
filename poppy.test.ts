@@ -1,0 +1,164 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  receive,
+  applyChange,
+  canPublish,
+  allowedPath,
+  answer,
+} from "./poppy.ts";
+import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
+import { readFileSync } from "node:fs";
+import { github } from "./github.ts";
+
+const inbox = "poppy@example.org",
+  sender = "irena@example.net";
+const raw = [
+  "From: " + sender,
+  "Authentication-Results: mx.cloudflare.net; dkim=pass; dmarc=pass",
+  "Message-ID: <xyz@example.net>",
+  "Reply-To: unrelated@example.org",
+  "",
+  "Cześć",
+].join("\r\n");
+const parse = (s: string) => receive(s, sender, inbox, inbox, [sender]);
+test("authenticated email is deduplicable and ignores Reply-To", async () => {
+  const job = await parse(raw);
+  assert.equal(job?.sender, sender);
+  assert.equal(job?.text, "Cześć");
+  assert.equal(job.id.length, 64);
+  assert.equal(job.id, (await parse(raw))?.id);
+});
+test("fail closed for spoofed senders, loops, duplicates and failed authentication", async () => {
+  for (const bad of [
+    "Auto-Submitted: auto-replied\r\n" + raw,
+    "Authentication-Results: mx.cloudflare.net; dkim=pass; dmarc=pass\r\n" +
+      raw,
+    "From: " + sender + "\r\n" + raw,
+    raw.replace("dkim=pass", "dkim=fail"),
+    raw.replace("dmarc=pass", "dmarc=fail"),
+    raw.replace("mx.cloudflare.net", "bad"),
+    raw.replace(sender, "other@example.net"),
+  ])
+    assert.equal(await parse(bad), undefined);
+  assert.equal(await receive(raw, sender, inbox, inbox, []), undefined);
+});
+const path = "src/pages/produkty/[slug].astro";
+test("page creation, update, removal and package changes", () => {
+  assert.equal(
+    applyChange(null, { path, before: null, after: "hello" }),
+    "hello",
+  );
+  assert.equal(
+    applyChange("hello", { path, before: "hello", after: null }),
+    null,
+  );
+  assert.equal(
+    applyChange("hello", { path, before: "ell", after: "$&" }),
+    "h$&o",
+  );
+  assert.ok(allowedPath("package.json"));
+  assert.throws(() =>
+    applyChange("hello", { path, before: "ell", after: null }),
+  );
+  assert.throws(() => applyChange("hello", { path, before: "l", after: "hi" }));
+});
+test("metadata, traversal and unrecognized instructions rejected", () => {
+  for (const p of [
+    ".github/workflows/test.yml",
+    "src/../other",
+    "public/.env",
+    "src/%2e%2e/test",
+    "https://github.com/x/y",
+  ])
+    assert.equal(allowedPath(p), false);
+  assert.throws(() =>
+    answer.parse({ message: "", changes: [], repository: "bad" }),
+  );
+});
+test("closed, stale, pending and untested PRs cannot merge", () => {
+  const head = "a".repeat(40);
+  assert.equal(canPublish("open", head, head, ["success"]), true);
+  assert.equal(canPublish("closed", head, head, ["success"]), false);
+  assert.equal(canPublish("open", head, "b".repeat(40), ["success"]), false);
+  for (const checks of [[], ["pending"], ["success", "failure"]])
+    assert.equal(canPublish("open", head, head, checks), false);
+});
+test("GitHub merge call pins the approved head and targets Iramako only", async (t) => {
+  const head = "b".repeat(40);
+  const urls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.ok(url.startsWith("https://api.github.com/repos/hasparus/iramako/"));
+    urls.push(url);
+    if (url.endsWith("/merge")) {
+      assert.equal(JSON.parse(String(init.body)).sha, head);
+      return Response.json({ merged: true });
+    }
+    if (url.includes("/deployments?"))
+      return Response.json([
+        {
+          id: 5,
+          sha: head,
+          creator: { login: "vercel[bot]" },
+          environment: "Preview",
+        },
+      ]);
+    if (url.includes("/deployments/5/statuses"))
+      return Response.json([
+        {
+          state: "success",
+          environment_url: "https://iramako-preview.vercel.app",
+        },
+      ]);
+    if (url.includes("/check-runs"))
+      return Response.json({
+        total_count: 1,
+        check_runs: [{ conclusion: "success" }],
+      });
+    if (url.endsWith("/status"))
+      return Response.json({ state: "pending", statuses: [] });
+    return Response.json({
+      number: 1,
+      state: "open",
+      head: {
+        sha: head,
+        ref: "poppy/abc",
+        repo: { full_name: "hasparus/iramako" },
+      },
+      base: { ref: "main" },
+    });
+  });
+  const agent = github("test");
+  await assert.rejects(agent.publish("abc", 1, "c".repeat(40)));
+  assert.equal(urls.length, 1);
+  await agent.publish("abc", 1, head);
+  assert.ok(urls.at(-1)?.endsWith("/pulls/1/merge"));
+});
+test("configured model exists in subscription provider", () => {
+  const provider = openaiCodexProvider();
+  const config = JSON.parse(readFileSync("wrangler.jsonc", "utf8"));
+  assert.ok(provider.getModels().some((m) => m.id === config.vars.MODEL));
+});
+
+import { renderReview } from "./review.ts";
+test("review form pins the reviewed commit and escapes email subjects", async () => {
+  const state = {
+    head: "a".repeat(40),
+    ready: true,
+    number: 12,
+    preview: "https://preview.vercel.app",
+    subject: "<script>alert(1)</script>",
+  };
+  const page = await (await renderReview(state)).text();
+  assert.match(page, /form method="post"/);
+  assert.ok(page.includes('name="head" value="' + state.head + '"'));
+  assert.ok(!page.includes("<script"));
+  for (const other of [
+    { ...state, ready: false },
+    { ...state, preview: null },
+    { merged: true } as const,
+    { error: true } as const,
+  ]) {
+    assert.ok(!(await (await renderReview(other)).text()).includes("<form"));
+  }
+});

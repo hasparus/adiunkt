@@ -1,0 +1,52 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "adiunkt",
+  "main": "worker.ts",
+  "compatibility_date": "2026-04-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": false,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "Poppy",
+        "class_name": "Poppy"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "Poppy"
+      ]
+    }
+  ],
+  "send_email": [
+    {
+      "name": "EMAIL"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "JOBS",
+        "queue": "adiunkt-jobs"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "adiunkt-jobs",
+        "max_batch_size": 1,
+        "max_retries": 3,
+        "dead_letter_queue": "adiunkt-failed"
+      }
+    ]
+  },
+  "vars": {
+    "LIVE": "no",
+    "MODEL": "gpt-5.6-sol"
+  }
+}
