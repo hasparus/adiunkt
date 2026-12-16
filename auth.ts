@@ -34,7 +34,22 @@ const assertion = credentialBase.extend({
   }),
 });
 type Challenge = { expires: number; challenge: string; invite: string | null };
-type Config = { ORIGIN: string; DEVICES: string };
+async function remember(
+  storage: DurableObjectStorage,
+  key: string,
+  value: Challenge | z.infer<typeof sessionSchema>,
+) {
+  await storage.put({ [key]: value, ["expiry:" + value.expires + ":" + key]: key });
+}
+async function forgetExpired(storage: DurableObjectStorage) {
+  const entries = await storage.list<string>({
+    prefix: "expiry:",
+    end: "expiry:" + Date.now() + ":",
+    limit: 32,
+  });
+  if (entries.size > 0) await storage.delete([...entries.keys(), ...entries.values()]);
+}
+type Config = { ORIGIN: string; DEVICES: string; AGENT_NAME?: string };
 export const slots = z.record(z.string(), z.object({ email: z.email(), expires: z.number() }));
 const sessionKey = async (req: Request) => {
   const value = req.headers
@@ -45,6 +60,13 @@ const sessionKey = async (req: Request) => {
 const deny = () => new Response("Odmowa dostępu", { status: 403 });
 function sessionCookie(value: string, age: number) {
   return cookie + "=" + value + "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=" + age;
+}
+function authorized(
+  key: z.infer<typeof keyOwner>,
+  devices: z.infer<typeof slots>,
+  allowed: string[],
+) {
+  return allowed.includes(key.email) && devices[key.invite]?.email === key.email;
 }
 export function sessions(
   storage: {
@@ -61,20 +83,13 @@ export function sessions(
     const session = sessionSchema.safeParse(await storage.get(id));
     if (!session.success || session.data.expires <= Date.now()) return null;
     const key = keyOwner.safeParse(await storage.get(session.data.key));
-    if (
-      !key.success ||
-      !allowed.includes(key.data.email) ||
-      devices[key.data.invite]?.email !== key.data.email
-    )
-      return null;
+    if (!key.success || !authorized(key.data, devices, allowed)) return null;
     return key.data.email;
   };
 }
 export function auth(storage: DurableObjectStorage, env: Config, allowed: string[]) {
   const devices = slots.parse(JSON.parse(env.DEVICES || "{}"));
   const rpID = new URL(env.ORIGIN).hostname;
-  const valid = (key: Key) =>
-    allowed.includes(key.email) && devices[key.invite]?.email === key.email;
   const options = {
     expectedOrigin: env.ORIGIN,
     expectedRPID: rpID,
@@ -99,6 +114,7 @@ export function auth(storage: DurableObjectStorage, env: Config, allowed: string
       if (req.headers.get("content-type") !== "application/json") return deny();
       const data = z.record(z.string(), z.unknown()).parse(await req.json());
       if (path === "/auth/start") {
+        await forgetExpired(storage);
         const invite = data.token
           ? await digest(
               z
@@ -119,7 +135,7 @@ export function auth(storage: DurableObjectStorage, env: Config, allowed: string
         const publicKey = slot
           ? await generateRegistrationOptions({
               rpID,
-              rpName: "Poppy · Iramako",
+              rpName: (env.AGENT_NAME ?? "adiunkt") + " · Iramako",
               userName: slot.email,
               userID: await sha256(slot.email),
               authenticatorSelection: {
@@ -133,7 +149,7 @@ export function auth(storage: DurableObjectStorage, env: Config, allowed: string
               userVerification: "required",
             });
         const id = random();
-        await storage.put("nonce:" + id, {
+        await remember(storage, "nonce:" + id, {
           challenge: publicKey.challenge,
           invite,
           expires: Date.now() + 180_000,
@@ -171,7 +187,7 @@ export function auth(storage: DurableObjectStorage, env: Config, allowed: string
         });
       } else {
         const key = await storage.get<Key>(keyId);
-        if (!key || !valid(key)) return deny();
+        if (!key || !authorized(key, devices, allowed)) return deny();
         const result = await verifyAuthenticationResponse({
           ...check,
           response: assertion.parse(data.response),
@@ -191,7 +207,7 @@ export function auth(storage: DurableObjectStorage, env: Config, allowed: string
         });
       }
       const token = random();
-      await storage.put("session:" + (await digest(token)), {
+      await remember(storage, "session:" + (await digest(token)), {
         key: keyId,
         expires: Date.now() + lifetime * 1000,
       });
@@ -203,12 +219,13 @@ export function auth(storage: DurableObjectStorage, env: Config, allowed: string
   };
 }
 
-export function loginPage(enroll: boolean) {
+export function loginPage(enroll: boolean, agent = "adiunkt") {
+  const name = agent.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   const nonce = random();
   return new Response(
-    `<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Poppy · Iramako</title>
-<style>body{background:#faf8f1;color:#233c32;font:17px system-ui;margin:16vh auto;padding:24px;max-width:380px}h1{font:42px Georgia}button{background:#234635;color:white;border:0;border-radius:32px;padding:16px;width:100%;font:inherit}</style>
-<main>iramako / Poppy<h1>${enroll ? "Dodaj klucz dostępu" : "Zaloguj się"}</h1><p>Ta przeglądarka zapamięta logowanie na 14 dni.</p>
+    `<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${name} · Iramako</title>
+<style>body{background:#fff;color:#242821;font:16px/1.5 system-ui;margin:0 auto;padding:26px 20px;max-width:520px}h1{font:inherit;font-weight:650;margin:12vh 0 0}p{color:#52574f;margin:8px 0 24px}button{background:#234635;color:white;border:0;border-radius:32px;padding:12px 24px;font:inherit;cursor:pointer}button:disabled{opacity:.7}</style>
+<main><strong>${name}</strong><h1>${enroll ? "Dodaj klucz dostępu" : "Zaloguj się"}</h1><p>Ta przeglądarka zapamięta logowanie na 14 dni.</p>
 <button>${enroll ? "Utwórz klucz dostępu" : "Użyj klucza dostępu"}</button><p role="status"></p></main>
 <script nonce="${nonce}">
 const enroll=${enroll},token=enroll?location.hash.slice(1):null,button=document.querySelector('button')
@@ -227,7 +244,7 @@ button.onclick=async()=>{
  await post('finish',{id,response:key.toJSON()})
  location.replace(enroll?'/':location.href)
  }catch(error){
- document.querySelector('[role=status]').textContent=error.name==='NotAllowedError'?'Nie potwierdzono logowania. Spróbuj ponownie.':enroll?'Nie udało się dodać klucza. Otwórz ponownie zaproszenie lub poproś o nowe.':'Nie udało się zalogować. Wybierz klucz dostępu do Poppy.'
+ document.querySelector('[role=status]').textContent=error.name==='NotAllowedError'?'Nie potwierdzono logowania. Spróbuj ponownie.':enroll?'Nie udało się dodać klucza. Otwórz ponownie zaproszenie lub poproś o nowe.':'Nie udało się zalogować. Wybierz klucz dostępu do tej strony.'
  button.disabled=false
  }
 }

@@ -136,3 +136,53 @@ test("closing a task is scoped and safe to retry", async (t) => {
   assert.equal(state, "closed");
   await git.close("abc", 1, head);
 });
+
+test("deployment URL requires a Vercel-authored success for the requested commit and environment", async (t) => {
+  const creator = { login: "vercel[bot]" };
+  const url = "https://iramako-preview.vercel.app";
+  let status = { creator: { login: "other" }, state: "success", environment_url: url };
+  t.mock.method(globalThis, "fetch", (route: string) => {
+    if (route.includes("/deployments?"))
+      return Response.json([
+        { id: 1, sha: base, environment: "Preview", creator },
+        { id: 2, sha: head, environment: "Production", creator },
+        { id: 3, sha: head, environment: "Preview", creator: { login: "other" } },
+        { id: 4, sha: head, environment: "Preview", creator },
+      ]);
+    assert.ok(route.includes("/deployments/4/statuses"));
+    return Response.json([status]);
+  });
+  assert.equal(await git.deploymentUrl(head, "preview"), null);
+  status = { creator, state: "pending", environment_url: url };
+  assert.equal(await git.deploymentUrl(head, "preview"), null);
+  status = { creator, state: "success", environment_url: url + ".example.org" };
+  assert.equal(await git.deploymentUrl(head, "preview"), null);
+  status = { creator, state: "success", environment_url: url };
+  assert.equal(await git.deploymentUrl(head, "preview"), url);
+});
+
+test("green checks cannot publish drafts or conflicted pull requests", async (t) => {
+  const creator = { login: "vercel[bot]" };
+  let draft = true;
+  let mergeable: boolean | null = true;
+  t.mock.method(globalThis, "fetch", (url: string) => {
+    if (url.endsWith("/pulls/1")) return Response.json({ ...pr, draft, mergeable });
+    if (url.includes("/check-runs"))
+      return Response.json({ total_count: 1, check_runs: [{ conclusion: "success" }] });
+    if (url.endsWith("/status")) return Response.json({ state: "pending", statuses: [] });
+    if (url.includes("/deployments?"))
+      return Response.json([{ id: 4, sha: head, environment: "Preview", creator }]);
+    assert.ok(url.includes("/deployments/4/statuses"));
+    return Response.json([
+      { creator, state: "success", environment_url: "https://preview.vercel.app" },
+    ]);
+  });
+  await assert.rejects(git.publish("abc", 1, head), /Checks pending/);
+  draft = false;
+  mergeable = false;
+  await assert.rejects(git.publish("abc", 1, head), /Checks pending/);
+  mergeable = null;
+  assert.equal((await git.review("abc", 1, head)).ready, false);
+  mergeable = true;
+  assert.equal((await git.review("abc", 1, head)).ready, true);
+});

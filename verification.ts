@@ -60,6 +60,13 @@ export async function inspectReview(
     r.route,
     r.focus,
   );
+  if (
+    [before.metrics, after.metrics].some(
+      ({ status }) => status === 401 || status === 403 || status === 429 || status >= 500,
+    ) ||
+    before.metrics.redirected
+  )
+    return { status: "pending" } as const;
   const verdict = z.strictObject({ pass: z.boolean(), feedback: z.string().max(2500) }).parse(
     await audit(
       {

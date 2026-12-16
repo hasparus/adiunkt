@@ -30,6 +30,7 @@ export async function interpretReply(
   const intent = interpretation.parse(await ask({ mode: "interpret", subject, text, context }));
   if (intent.intent === "conditional" && intent.conditions.length > 0 && intent.request.trim()) {
     const check = confirmation.parse(await ask({ mode: "permission", subject, text }));
+    if (check.permission === "reject") return { kind: "clarify", question: "" } as const;
     return {
       kind: "revise",
       request: [intent.request, ...intent.conditions].join("\n"),

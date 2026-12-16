@@ -79,20 +79,19 @@ export class Poppy extends DurableObject<Env> {
       );
       await this.ctx.storage.put("version", seed.version);
       const registry = createRegistry();
-      const parameters = obj({ path: str(), base: str() });
+      const parameters = obj({ path: str() });
       const read: ToolRegistration<typeof parameters> = {
         name: "read_file",
-        description: "Read an Iramako text file using its path and the supplied base commit hash.",
+        description: "Read a text file from this task’s Iramako snapshot by path.",
         parameters,
         replay: "safe",
-        execute: async ({ base, path }) => ({
-          output: [
-            {
-              type: "text",
-              text: (await this.git.read(base, path)) ?? "Missing file",
-            },
-          ],
-        }),
+        execute: async ({ path }, { conversationId }) => {
+          const base = await this.ctx.storage.get<string>("snapshot:" + conversationId);
+          if (!base) throw new Error("No snapshot for this session");
+          return {
+            output: [{ type: "text", text: (await this.git.read(base, path)) ?? "Missing file" }],
+          };
+        },
       };
       registry.install({
         name: "iramako",
@@ -110,13 +109,22 @@ export class Poppy extends DurableObject<Env> {
   });
   readonly lifecycle = Lifecycle.install(this).use(this.harness);
   private async prompt(input: Prompt | CheckInput, images: string[] = []) {
-    const session = await this.harness.sessions.create();
-    const result = await session.prompt([
-      { type: "text", text: JSON.stringify(input) },
-      ...images.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
-    ]);
-    if (result.status !== "done" || !result.text) throw new Error("Incomplete response");
-    return z.looseObject({}).parse(JSON.parse(result.text));
+    const base = "base" in input ? input.base : null;
+    const session = await this.harness.sessions.create(
+      base ? {} : { agent: { tools: [], maxTurns: 1 } },
+    );
+    const key = "snapshot:" + session.id;
+    if (base) await this.ctx.storage.put(key, base);
+    try {
+      const result = await session.prompt([
+        { type: "text", text: JSON.stringify(input) },
+        ...images.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
+      ]);
+      if (result.status !== "done" || !result.text) throw new Error("Incomplete response");
+      return z.looseObject({}).parse(JSON.parse(result.text));
+    } finally {
+      if (base) await this.ctx.storage.delete(key);
+    }
   }
   private readonly flow = new Workflow({
     git: this.git,
@@ -151,7 +159,17 @@ export class Poppy extends DurableObject<Env> {
       return "pending" as const;
     }
   }
+  private readonly deliveries = new Set<string>();
   async run(job: Job, attempt: number) {
+    if (this.deliveries.has(job.id)) return false;
+    this.deliveries.add(job.id);
+    try {
+      return await this.deliver(job, attempt);
+    } finally {
+      this.deliveries.delete(job.id);
+    }
+  }
+  private async deliver(job: Job, attempt: number) {
     if (!allowed(this.env).includes(job.sender)) return true;
     const key = "reply:" + job.id;
     let response = await this.ctx.storage.get<
@@ -196,10 +214,10 @@ export class Poppy extends DurableObject<Env> {
         return deny();
       }
     }
-    if (url.pathname === "/enroll") return loginPage(true);
+    if (url.pathname === "/enroll") return loginPage(true, env.AGENT_NAME);
     if (!["/", "/before", "/after"].includes(url.pathname)) return deny();
     const user = await login.user(req);
-    if (!user) return req.method === "GET" ? loginPage(false) : deny();
+    if (!user) return req.method === "GET" ? loginPage(false, env.AGENT_NAME) : deny();
     const id = url.searchParams.get("id") ?? "";
     if (!id && url.pathname === "/") return renderReview({ signedIn: true });
     if (!/^[a-f0-9]{64}$/.test(id)) return deny();
@@ -208,7 +226,8 @@ export class Poppy extends DurableObject<Env> {
     try {
       if (url.pathname !== "/") {
         if (req.method !== "GET") return deny();
-        if (r.stage !== "ready" && r.stage !== "approve") return deny();
+        if ((r.stage !== "ready" && r.stage !== "approve") || url.searchParams.get("v") !== r.head)
+          return deny();
         return await picture(env.SHOTS, r.head, url.pathname === "/before" ? "before" : "after");
       }
       if (req.method === "POST") {
@@ -218,6 +237,7 @@ export class Poppy extends DurableObject<Env> {
         )
           return deny();
         const data = new URLSearchParams(await req.text());
+        if (data.getAll("choice").length !== 1 || data.getAll("head").length !== 1) return deny();
         const choice = z.enum(["approve", "reject"]).parse(data.get("choice"));
         await this.flow.decide(id, user, data.get("head") ?? "", choice);
         return new Response(null, {
@@ -283,6 +303,16 @@ const handler = {
   async fetch(req, env) {
     if (env.LIVE !== "yes" || new URL(req.url).origin !== env.ORIGIN)
       return new Response("Forbidden", { status: 403 });
+    if (req.method !== "GET" && req.method !== "POST") return deny();
+    if (req.method === "POST") {
+      const size = Number(req.headers.get("Content-Length"));
+      if (
+        (size < 1 && new URL(req.url).pathname !== "/logout") ||
+        !Number.isSafeInteger(size) ||
+        size > 65_536
+      )
+        return deny();
+    }
     return env.Poppy.getByName("iramako").web(req);
   },
 } satisfies ExportedHandler<Env, Job>;

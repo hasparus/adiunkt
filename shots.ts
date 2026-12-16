@@ -22,6 +22,16 @@ export function captureUrl(origin: string, route: string) {
   return new URL(route, origin).href;
 }
 
+export function matchesCapture(expected: string, actual: string) {
+  const target = new URL(expected);
+  const loaded = new URL(actual);
+  return (
+    target.origin === loaded.origin &&
+    target.pathname.replace(/\/$/, "") === loaded.pathname.replace(/\/$/, "") &&
+    target.search === loaded.search
+  );
+}
+
 export function shotKey(head: string, side: "before" | "after") {
   if (!/^[a-f0-9]{40}$/.test(head)) throw new Error("Invalid version");
   return "verified/" + head + "/" + side + ".jpg";
@@ -48,7 +58,7 @@ function measure(focus: string) {
   return `(async () => {
     const focus = ${JSON.stringify(focus)}
     const target = focus && Array.from(document.querySelectorAll("body *")).find(
-      e => e.childElementCount === 0 && e.innerText?.includes(focus) && e.getClientRects().length
+      e => e.childElementCount === 0 && e.innerText?.toLowerCase().includes(focus.toLowerCase()) && e.getClientRects().length
     )
     if (target) target.scrollIntoView({block:"center",behavior:"instant"})
     const visible = Array.from(document.images).filter(image => {
@@ -78,6 +88,15 @@ export async function inspect(browser: Browser, origin: string, route: string, f
     page.on("pageerror", () => {
       errors.add("JavaScript error");
     });
+    page.on("response", (response) => {
+      if (response.status() < 400 || !response.url().startsWith(prefix)) return;
+      const type = response.request().resourceType();
+      if (
+        type === "stylesheet" ||
+        (type === "script" && response.url().startsWith(prefix + "_astro/"))
+      )
+        errors.add(type + " HTTP " + response.status());
+    });
     await page.setBypassServiceWorker(true);
     await page.setRequestInterception(true);
     page.on("request", (req) => {
@@ -93,8 +112,9 @@ export async function inspect(browser: Browser, origin: string, route: string, f
     const metrics = geometry.parse(await page.evaluate(measure(focus)));
     const jpeg = await page.screenshot({ type: "jpeg", quality: 85, encoding: "base64" });
     if (metrics.brokenImages > 0) errors.add("Missing visible images");
-    if (!page.url().startsWith(prefix)) errors.add("Unexpected redirect");
-    return { jpeg, metrics: { ...metrics, status, errors: [...errors] } };
+    const redirected = !matchesCapture(url, page.url());
+    if (redirected) errors.add("Unexpected redirect");
+    return { jpeg, metrics: { ...metrics, status, redirected, errors: [...errors] } };
   } finally {
     await page.close();
   }

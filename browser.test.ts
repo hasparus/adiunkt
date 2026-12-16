@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { capturePair, geometry, picture, shotKey } from "./shots.ts";
+import { capturePair, geometry, matchesCapture, picture, shotKey } from "./shots.ts";
 
 test("only the two validated deployments reach Browser Rendering", async () => {
   const launches: RequestInit["body"][] = [];
@@ -51,4 +51,14 @@ test("captures distinguish missing and updated Open Graph descriptions", () => {
   for (const ogDescription of [null, "Botaniczna woda toaletowa"]) {
     assert.equal(geometry.parse({ ...page, ogDescription }).ogDescription, ogDescription);
   }
+});
+
+test("a redirect to a different page cannot stand in for the requested product", () => {
+  const origin = "https://after.vercel.app";
+  const product = origin + "/produkty/uno";
+  assert.ok(matchesCapture(product, product + "/"));
+  assert.ok(matchesCapture(product, product + "#opis"));
+  assert.ok(!matchesCapture(product, origin + "/"));
+  assert.ok(!matchesCapture(product, product + "?login"));
+  assert.ok(!matchesCapture(product, "https://other.vercel.app/produkty/uno"));
 });

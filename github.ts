@@ -10,6 +10,8 @@ const branch = z.object({ object: ref });
 const pull = z.object({
   number: z.int().positive(),
   state: z.literal("open"),
+  draft: z.boolean().optional(),
+  mergeable: z.boolean().nullable().optional(),
   base: z.object({ ref: z.literal("main") }),
   head: ref.extend({ ref: z.string(), repo: z.object({ full_name: z.literal(repository) }) }),
 });
@@ -17,6 +19,7 @@ const pullState = pull.extend({
   state: z.enum(["open", "closed"]),
   merged: z.boolean().optional(),
 });
+const creator = z.object({ login: z.string() }).nullable();
 const comparison = z.object({
   truncated: z.literal(false).optional(),
   status: z.literal("ahead"),
@@ -122,7 +125,7 @@ export function github(token: string) {
           id: z.int(),
           sha,
           environment: z.string(),
-          creator: z.object({ login: z.string() }).nullable(),
+          creator,
         }),
       )
       .parse(await api("/deployments?sha=" + sha.parse(expected) + "&per_page=100"));
@@ -134,15 +137,16 @@ export function github(token: string) {
     );
     if (!match) return { url: null, failed: false };
     const [status] = z
-      .array(z.object({ state: z.string(), environment_url: z.string().nullish() }))
+      .array(z.object({ creator, state: z.string(), environment_url: z.string().nullish() }))
       .parse(await api("/deployments/" + match.id + "/statuses?per_page=1"));
-    const url = status?.environment_url;
+    if (status?.creator?.login !== "vercel[bot]") return { url: null, failed: false };
+    const url = status.environment_url;
     return {
       url:
-        status?.state === "success" && url && /^https:\/\/[a-z0-9-]+\.vercel\.app\/?$/.test(url)
+        status.state === "success" && url && /^https:\/\/[a-z0-9-]+\.vercel\.app\/?$/.test(url)
           ? url
           : null,
-      failed: failures.has(status?.state ?? ""),
+      failed: failures.has(status.state),
     };
   }
 
@@ -188,6 +192,9 @@ export function github(token: string) {
       preview: preview.url,
       failed: preview.failed || checks.some((c) => failures.has(c)),
       ready:
+        !pr.draft &&
+        pr.mergeable !== false &&
+        pr.mergeable !== null &&
         preview.url !== null &&
         runs.total_count === runs.check_runs.length &&
         canPublish(pr.state, pr.head.sha, expected, checks),

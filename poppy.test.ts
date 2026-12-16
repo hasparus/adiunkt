@@ -64,7 +64,15 @@ test("closed, stale, pending and untested PRs cannot merge", () => {
   assert.equal(canPublish("open", head, head, ["success"]), true);
   assert.equal(canPublish("closed", head, head, ["success"]), false);
   assert.equal(canPublish("open", head, "b".repeat(40), ["success"]), false);
-  for (const checks of [[], ["pending"], ["success", "failure"]])
+  assert.ok(canPublish("open", head, head, ["success", "neutral", "skipped"]));
+  for (const checks of [
+    [],
+    ["pending"],
+    ["neutral", "skipped"],
+    ["success", "pending"],
+    ["success", "cancelled"],
+    ["success", "failure"],
+  ])
     assert.equal(canPublish("open", head, head, checks), false);
 });
 test("GitHub merge call pins the approved head and targets Iramako only", async (t) => {
@@ -93,13 +101,14 @@ test("GitHub merge call pins the approved head and targets Iramako only", async 
       return Response.json([
         {
           state: "success",
+          creator: { login: "vercel[bot]" },
           environment_url: "https://iramako-preview.vercel.app",
         },
       ]);
     if (url.includes("/check-runs"))
       return Response.json({
-        total_count: 1,
-        check_runs: [{ conclusion: "success" }],
+        total_count: 2,
+        check_runs: [{ conclusion: "success" }, { conclusion: "neutral" }],
       });
     if (url.endsWith("/status")) return Response.json({ state: "pending", statuses: [] });
     return Response.json({

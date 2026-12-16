@@ -128,17 +128,26 @@ export class Workflow {
     await this.s.storage.save(r, job.id);
     return "pending" as const;
   }
+  private async stale(r: Review) {
+    if (r.stage === "ready")
+      return this.report(r, "To wcześniejsza wiadomość. Aktualna propozycja:\n\n");
+    if (r.stage === "blocked") return this.report(r, problem + " Napisz, co poprawić.", true);
+    return { text: "Sprawdź stan zmian: " + this.link(r.id) };
+  }
   private async reply(job: Job, id: string, ticket: Ticket) {
     const r = await this.get(id);
     if (!r || r.sender !== job.sender) return "ignore" as const;
     if (r.stage === "approve" || r.stage === "reject") return { text: status(r.stage) };
-    if (r.stage === "publishing") return "pending" as const;
-    const editing = r.stage === "testing" && job.token === r.source && ticket.expires > Date.now();
-    if (!editing && !validTicket(ticket, job.sender, r.head, Date.now())) {
-      if (r.stage === "ready")
-        return this.report(r, "To wcześniejsza wiadomość. Aktualna propozycja:\n\n");
-      return { text: "Sprawdź stan zmian: " + this.link(id) };
+    if (r.stage === "publishing") {
+      if (!r.grant || job.token !== r.source || ticket.expires <= Date.now())
+        return "pending" as const;
+      r.stage = "ready";
+      delete r.grant;
+      await this.save(r);
     }
+    const editing = r.stage === "testing" && job.token === r.source && ticket.expires > Date.now();
+    if (!editing && (job.token !== r.token || !validTicket(ticket, job.sender, r.head, Date.now())))
+      return this.stale(r);
     if (editing && r.grant) {
       delete r.grant;
       await this.save(r);
@@ -154,6 +163,12 @@ export class Workflow {
       return { text: "Publikacja wstrzymana. Sprawdź stan zmian: " + this.link(id) };
     switch (intent.kind) {
       case "decide":
+        if (ticket.expires <= Date.now()) return this.stale(r);
+        if (intent.choice === "approve") {
+          delete r.grant;
+          r.stage = "publishing";
+          await this.s.storage.save(r, job.id);
+        }
         return { text: await this.commit(r, intent.choice) };
       case "clarify": {
         const text = intent.question || "Co mam zrobić przed publikacją?";
@@ -188,13 +203,20 @@ export class Workflow {
   async timeout(job: Job) {
     const pending = await this.s.storage.pending(job.id);
     if (pending && !this.busy.has(pending.id)) {
-      const r = await this.get(pending.id);
-      if (r?.head === pending.head && r.stage === "testing") return this.block(r);
-      if (r?.head === pending.head && r.stage === "publishing") {
-        await this.save({ ...r, stage: "blocked" });
-        return {
-          text: "Nie udało mi się potwierdzić publikacji. Sprawdź stronę przed ponowną próbą.",
-        };
+      this.busy.add(pending.id);
+      try {
+        const r = await this.get(pending.id);
+        if (r?.sender !== job.sender) return { text: problem };
+        if (r.head === pending.head && r.stage === "testing") return await this.block(r);
+        if (r.head === pending.head && r.stage === "publishing") {
+          await this.save({ ...r, stage: "blocked" });
+          return {
+            text: "Nie udało mi się potwierdzić publikacji. Sprawdź stronę przed ponowną próbą.",
+          };
+        }
+      } finally {
+        this.busy.delete(pending.id);
+        this.interrupted.delete(pending.id);
       }
     }
     return { text: "Nie udało mi się potwierdzić wyniku. Sprawdź stan zmian przed ponowną próbą." };
@@ -217,8 +239,16 @@ export class Workflow {
         return this.block(r);
       }
       r = { ...r, stage: "ready" };
-      if ((await authorized(r, git, ask).catch(() => false)) && !this.interrupted.has(r.id))
+      if (!this.interrupted.has(r.id) && (await authorized(r, git, ask).catch(() => false)))
         r.stage = "publishing";
+      await this.save(r);
+    }
+    if (
+      r.stage === "publishing" &&
+      r.grant &&
+      (r.grant.expires <= Date.now() || this.interrupted.has(r.id))
+    ) {
+      r.stage = "ready";
       await this.save(r);
     }
     if (r.stage === "reject") return "ignore" as const;
@@ -232,8 +262,19 @@ export class Workflow {
   }
   private async report(r: Review, intro: string, blocked = false) {
     const { storage } = this.s;
-    const ticket: Ticket = { id: r.id, sender: r.sender, head: r.head, expires: Date.now() + week };
-    await storage.issue(r.token, ticket);
+    const ticket = await storage.ticket(r.token);
+    if (!ticket || !validTicket(ticket, r.sender, r.head, Date.now())) {
+      if (ticket) {
+        r.token = random();
+        await this.save(r);
+      }
+      await storage.issue(r.token, {
+        id: r.id,
+        sender: r.sender,
+        head: r.head,
+        expires: Date.now() + week,
+      });
+    }
     if (blocked) return { subject: r.subject, token: r.token, text: intro.trim() };
     return {
       subject: r.subject,
@@ -253,8 +294,11 @@ export class Workflow {
     if (job.token && ticket?.sender !== job.sender) return "ignore" as const;
     const id = pending?.id ?? ticket?.id ?? job.id;
     if (this.busy.has(id)) {
-      if (ticket && !pending && job.token === (await this.get(id))?.source)
-        this.interrupted.add(id);
+      if (ticket && !pending && ticket.expires > Date.now()) {
+        const r = await this.get(id);
+        if (r && (job.token === r.source || job.token === r.token) && this.busy.has(id))
+          this.interrupted.add(id);
+      }
       return "pending" as const;
     }
     this.busy.add(id);
@@ -269,8 +313,19 @@ export class Workflow {
         return { text: "Prześlij proszę wiadomość tekstową do 12 000 znaków, bez załączników." };
       return await this.plan(job, { mode: "task", request: job.text });
     } finally {
-      this.busy.delete(id);
-      this.interrupted.delete(id);
+      try {
+        if (this.interrupted.has(id)) {
+          const r = await this.get(id);
+          if (r?.grant && (r.stage === "testing" || r.stage === "publishing")) {
+            if (r.stage === "publishing") r.stage = "ready";
+            delete r.grant;
+            await this.save(r);
+          }
+        }
+      } finally {
+        this.busy.delete(id);
+        this.interrupted.delete(id);
+      }
     }
   }
 }

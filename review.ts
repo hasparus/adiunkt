@@ -57,14 +57,14 @@ figure img{display:block;width:100%;aspect-ratio:390/844;border-radius:8px}
 .report h2{margin:0;font-weight:500}
 .report button{display:flex;align-items:center;flex-direction:row-reverse;justify-content:space-between;width:100%;--size:18px}
 .report button[aria-expanded=true]::before{transform:rotate(180deg)}
-footer{position:fixed;inset:auto 0 calc(32px + env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:center;gap:clamp(8px,3vw,16px);pointer-events:none}
+footer{position:fixed;inset:auto 0 calc(32px + env(safe-area-inset-bottom));width:fit-content;margin-inline:auto;display:flex;align-items:center;justify-content:center;gap:clamp(8px,3vw,16px);pointer-events:none}
 footer :is(a,button,aside){pointer-events:auto}
 footer>a,footer>button,button[value=approve],header button{display:grid;place-items:center;width:50px;height:50px;border-radius:50%}
 header button{width:44px;height:44px;margin-right:-10px}
 footer>a,footer>button,button[value=approve]{
  position:relative;
  border:1px solid #ffffff99;
- background:linear-gradient(145deg,#fff9,#f4f6f342 55%,#fff8),#f7f8f578;
+ background:linear-gradient(145deg,#fffa,#f4f6f329 55%,#fff5);
  box-shadow:0 0 0 1px #2835291c,0 5px 14px #1e301f15,inset 0 1px 2px #fff,inset 0 -2px 4px #2b3c2a15;
  -webkit-backdrop-filter:blur(10px) saturate(135%);
  backdrop-filter:blur(10px) saturate(135%);
@@ -90,11 +90,29 @@ footer :is(a,button:not([value=reject]))::after{
  }
 }
 @supports (backdrop-filter:url("#lens")){
- body:has(#lens) footer :is(a,button:not([value=reject])){backdrop-filter:blur(3px) url("#lens") saturate(135%)}
+ body:has(#lens) footer:not(:has(canvas)) :is(a,button:not([value=reject])){backdrop-filter:blur(3px) url("#lens") saturate(135%)}
+}
+footer canvas{position:absolute;inset:auto -6px -6px;width:calc(100% + 12px);height:calc(100% + 46px);pointer-events:none;z-index:-1}
+footer:has(canvas) :is(a,button:not([value=reject])){
+ background:transparent;border:0;transform:none;backdrop-filter:none;-webkit-backdrop-filter:none;
+ box-shadow:0 0 0 .7px #21353242,0 2px 3px #16292218,0 7px 12px -4px #0f231e45;
+}
+footer:has(canvas) :is(a,button:not([value=reject]))::before{position:relative;filter:drop-shadow(0 0 1px #fffa)}
+footer:has(canvas) button[value=approve]::before{filter:drop-shadow(0 1px 1px #0036257a)}
+footer:has(canvas) :is(a,button:not([value=reject]))::after{
+ inset:0;background:none;mask:none;animation:none;rotate:none;z-index:-2;
+ -webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);
 }
 @media (prefers-reduced-transparency:reduce){
- footer :is(button,a){background-color:white;backdrop-filter:none!important}
- button[value=approve]{background-color:#174630}
+ footer canvas{display:none}
+
+ footer :is(a,button:not([value=reject])){background:white!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+ footer button[value=approve]{background-color:#174630!important}
+}
+@media (forced-colors:active){
+ footer canvas{display:none}
+ footer :is(a,button){border:1px solid ButtonText!important;color:ButtonText!important;background:ButtonFace!important}
+ :is(header,footer,.report) :is(button,a)::before{forced-color-adjust:none;background:ButtonText}
 }
 :focus-visible{outline:2px solid #47745b;outline-offset:2px}
 .viewer{position:fixed;inset:0;background:#191a18;color:white;z-index:5}
@@ -112,9 +130,9 @@ ${icon("button[value=approve]", Tick02Icon)}
 ${icon(".report button", ArrowDown01Icon)}
 `;
 
-function comparison(h: Html.H<never>, id: string) {
+function comparison(h: Html.H<never>, id: string, head: string) {
   function shot(side: string, label: string) {
-    const url = "/" + side + "?id=" + encodeURIComponent(id);
+    const url = "/" + side + "?id=" + encodeURIComponent(id) + "&v=" + encodeURIComponent(head);
     return h.a
       .attr("href", url)
       .attr("target", "_blank")
@@ -184,7 +202,7 @@ function view(h: Html.H<never>, state: State, agent: string) {
     header,
     title,
     state.summary ? h.p(state.summary) : "",
-    state.id ? comparison(h, state.id) : "",
+    state.id ? comparison(h, state.id, state.head) : "",
     state.report?.trim()
       ? h.div
           .class("report")

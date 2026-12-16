@@ -10,7 +10,8 @@ Scope `GITHUB_TOKEN` to that repository alone. Grant read/write access to conten
 and read access to checks, commit statuses and deployments. Rotate the token before expiry.
 
 Require checks on `main`, prohibit direct pushes and bypasses, and enable squash merges.
-Keep secrets out of PR builds. Configure Vercel to deploy previews for PRs and production from `main`.
+Treat build scripts and dependencies as untrusted. Keep secrets out of PR builds and limit CI tokens to read access.
+Configure Vercel to deploy previews for PRs and production from `main`.
 Browser Run needs reachable `vercel.app` deployment URLs reported by `vercel[bot]` for both builds.
 
 ## Cloudflare
@@ -65,6 +66,8 @@ entry and upload the registry again. Remove the address from `SENDERS` to revoke
 ## Email
 
 Protect authorized mailboxes with MFA. An email reply can authorize publication independently of a passkey.
+The model interprets approval and checks conditions against the diff. Test conditional replies,
+quoted messages and requests to wait before granting production access.
 Keep tagged reply addresses private. Test a request, a follow-up and a rejection before enabling more senders.
 
 Send plain text up to 12,000 characters, without attachments. Messages above 500 KB are rejected.

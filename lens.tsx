@@ -1,3 +1,6 @@
+import { useEffect } from "react";
+
+import { glass } from "./client/glass.ts";
 function displacement() {
   const size = 112;
   const canvas = document.createElement("canvas");
@@ -15,8 +18,27 @@ function displacement() {
   context.putImageData(pixels, 0, 0);
   return canvas.toDataURL();
 }
-const map = displacement();
+function fallbackMap() {
+  try {
+    return displacement();
+  } catch {
+    return null;
+  }
+}
+const map = fallbackMap();
 export function Lens() {
+  useEffect(() => {
+    const footer = document.querySelector("footer");
+    const before = document.querySelector<HTMLImageElement>("figure button:first-of-type img");
+    const after = document.querySelector<HTMLImageElement>("figure button:last-of-type img");
+    const controller = new AbortController();
+    const stop = () => {
+      controller.abort();
+    };
+    if (footer && before && after && before !== after)
+      void glass(footer, before, after, controller).catch(stop);
+    return stop;
+  }, []);
   if (!map) return null;
   return (
     <svg width="0" height="0" aria-hidden="true" style={{ position: "absolute" }}>

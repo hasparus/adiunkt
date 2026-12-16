@@ -98,7 +98,8 @@ test("Markdown stays inert beside the real decision controls", async () => {
     page.replace('<script defer src="/gallery.js"></script>', ""),
     /<script|href="https:\/\/bad|<form>/,
   );
-  for (const part of ["before?id=abc", "after?id=abc", 'value="approve"', 'value="reject"'])
+  const query = "?id=abc&amp;v=" + "b".repeat(40);
+  for (const part of ["before" + query, "after" + query, 'value="approve"', 'value="reject"'])
     assert.ok(page.includes(part));
 });
 test("review images come only from the verified artifact store", async () => {

@@ -10,6 +10,36 @@ export type Job = {
   subject: string;
   text: string | null;
 };
+function authenticated(header: string) {
+  let visible = "";
+  let depth = 0;
+  let quoted = false;
+  let escaped = false;
+  for (const char of header.toLowerCase()) {
+    if (escaped) escaped = false;
+    else if (char === "\\" && (quoted || depth)) escaped = true;
+    else if (!depth && char === '"') {
+      quoted = !quoted;
+      visible += '"';
+    } else if (!quoted && char === "(") {
+      depth++;
+      visible += " ";
+    } else if (!quoted && char === ")") {
+      if (!depth) return false;
+      depth--;
+    } else if (!quoted && !depth) visible += char;
+  }
+  if (depth || quoted) return false;
+  const [authority, ...methods] = visible.split(";").map((part) => part.trim());
+  const dmarc = methods.filter((method) => /^dmarc\s*=/.test(method));
+  return (
+    authority === "mx.cloudflare.net" &&
+    methods.some((method) => /^dkim\s*=\s*pass(?:\s|$)/.test(method)) &&
+    dmarc.length === 1 &&
+    /^dmarc\s*=\s*pass(?:\s|$)/.test(dmarc[0] ?? "")
+  );
+}
+
 export async function receive(
   raw: ArrayBuffer | string,
   from: string,
@@ -23,19 +53,17 @@ export async function receive(
   const msg = await PostalMime.parse(raw);
   const values = (key: string) => msg.headers.filter((h) => h.key === key).map((h) => h.value);
   const auth = values("authentication-results");
-  const result = auth[0]?.toLowerCase() ?? "";
+  const automatic = values("auto-submitted");
   const addresses = addressParser(values("from")[0] ?? "");
   if (
     values("from").length !== 1 ||
     addresses.length !== 1 ||
     addresses[0]?.address?.toLowerCase() !== sender ||
     auth.length !== 1 ||
-    !/^mx\.cloudflare\.net\s*;/.test(result) ||
-    !/;\s*dkim=pass\b/.test(result) ||
-    !/;\s*dmarc=pass\b/.test(result) ||
-    ["auto-submitted", "precedence", "list-id", "x-auto-response-suppress"].some(
-      (k) => values(k).length,
-    )
+    !authenticated(auth[0] ?? "") ||
+    automatic.length > 1 ||
+    (automatic.length > 0 && automatic[0]?.trim().toLowerCase() !== "no") ||
+    ["precedence", "list-id", "x-auto-response-suppress"].some((k) => values(k).length)
   )
     return null;
   if (
@@ -105,7 +133,7 @@ export function canPublish(state: string, head: string, expected: string, checks
     state === "open" &&
     /^[a-f0-9]{40}$/.test(expected) &&
     head === expected &&
-    checks.length > 0 &&
-    checks.every((s) => s === "success")
+    checks.includes("success") &&
+    checks.every((s) => s === "success" || s === "neutral" || s === "skipped")
   );
 }

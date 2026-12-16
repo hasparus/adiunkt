@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 
-import type { Ticket } from "./decisions.ts";
 import type { Review } from "./verification.ts";
 
+import { interpretReply, type Ticket } from "./decisions.ts";
 import { Workflow } from "./workflow.ts";
 
 const reportMail = z.object({ token: z.string() });
 const job = { id: "first", sender: "irena@example.org", subject: "UNO", text: "Dodaj UNO" };
+type Hooks = { inspect?: () => Promise<void> };
 function setup() {
   const reviews = new Map<string, Review>(),
     tickets = new Map<string, Ticket>(),
@@ -16,7 +17,15 @@ function setup() {
   const published: string[] = [],
     closed: string[] = [],
     revisions: number[] = [];
-  const state = { repairs: 0, waiting: false, fulfilled: true, failOnce: false, verifications: 0 };
+  const hooks: Hooks = {};
+  const state = {
+    interpretations: 0,
+    repairs: 0,
+    waiting: false,
+    fulfilled: true,
+    failOnce: false,
+    verifications: 0,
+  };
   const flow = new Workflow({
     origin: "https://example.org",
     storage: {
@@ -56,6 +65,7 @@ function setup() {
       },
     },
     async inspect() {
+      await hooks.inspect?.();
       if (state.waiting) return { status: "pending" };
       if (state.repairs > 0) {
         state.repairs--;
@@ -66,10 +76,13 @@ function setup() {
     async ask(input) {
       switch (input.mode) {
         case "interpret":
+          state.interpretations++;
+          if (input.text === "Tak") return { intent: "approve", conditions: [], request: "" };
           return input.text === "Nie"
             ? { intent: "reject", conditions: [], request: "" }
             : { intent: "conditional", conditions: ["70 zł"], request: "Zmień cenę" };
         case "permission":
+          if (input.text === "Tak") return { permission: "approve" };
           return { permission: input.text === "Nie" ? "reject" : "conditional" };
         case "verify":
           state.verifications++;
@@ -94,7 +107,7 @@ function setup() {
     assert.equal(await flow.handle(reply), "pending");
     return reply;
   }
-  return { flow, state, published, closed, revisions, revise };
+  return { flow, state, hooks, tickets, reviews, published, closed, revisions, revise };
 }
 test("two repairs stay on one PR and send one final report", async () => {
   const { flow, state, revisions } = setup();
@@ -142,4 +155,67 @@ test("timeout stops testing and provides a reply address", async () => {
   const mail = await flow.timeout(job);
   assert.ok("token" in mail);
   assert.equal((await flow.get(job.id))?.stage, "blocked");
+});
+test("an expired email never regains authority after requesting a fresh report", async () => {
+  const { flow, tickets, published, state } = setup();
+  await flow.handle(job);
+  const { token } = reportMail.parse(await flow.handle(job));
+  const ticket = tickets.get(token);
+  assert.ok(ticket);
+  ticket.expires = 0;
+  const old = { ...job, id: "expired", token, text: "Tak" };
+  const current = reportMail.parse(await flow.handle(old));
+  assert.notEqual(current.token, token);
+  const fresh = tickets.get(current.token);
+  assert.ok(fresh);
+  fresh.expires -= 1000;
+  const { expires } = fresh;
+  assert.deepEqual(reportMail.parse(await flow.handle({ ...old, id: "replay" })), current);
+  assert.equal(tickets.get(current.token)?.expires, expires);
+  assert.equal(state.interpretations, 0);
+  await flow.handle({ ...old, id: "valid", token: current.token });
+  assert.deepEqual(published, ["1"]);
+});
+test("publication retries do not reinterpret a direct email approval", async () => {
+  const { flow, state, published } = setup();
+  await flow.handle(job);
+  const { token } = reportMail.parse(await flow.handle(job));
+  const approval = { ...job, id: "approve", token, text: "Tak" };
+  state.failOnce = true;
+  await assert.rejects(flow.handle(approval));
+  await flow.handle(approval);
+  assert.equal(state.interpretations, 1);
+  assert.deepEqual(published, ["1"]);
+});
+test("a follow-up received during pending checks suspends the grant across retries", async () => {
+  const { flow, state, hooks, revise, published } = setup();
+  const reply = await revise();
+  state.waiting = true;
+  hooks.inspect = async () => {
+    assert.equal(await flow.handle({ ...reply, id: "stop", text: "Nie" }), "pending");
+  };
+  assert.equal(await flow.handle(reply), "pending");
+  delete hooks.inspect;
+  state.waiting = false;
+  reportMail.parse(await flow.handle(reply));
+  assert.deepEqual(published, []);
+});
+test("a conditional grant expiring after a publish failure cannot be retried", async () => {
+  const { flow, state, reviews, revise, published } = setup();
+  const reply = await revise();
+  state.failOnce = true;
+  await assert.rejects(flow.handle(reply));
+  const grant = reviews.get(job.id)?.grant;
+  assert.ok(grant);
+  grant.expires = 0;
+  reportMail.parse(await flow.handle(reply));
+  assert.deepEqual(published, []);
+});
+test("a refusal conflicting with a conditional interpretation cannot trigger edits", async () => {
+  const intent = await interpretReply("UNO", "Nie", "", async ({ mode }) =>
+    mode === "interpret"
+      ? { intent: "conditional", conditions: ["70 zł"], request: "Zmień cenę" }
+      : { permission: "reject" },
+  );
+  assert.equal(intent.kind, "clarify");
 });
