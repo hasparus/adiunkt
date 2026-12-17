@@ -3,6 +3,8 @@ import type { Browser, BrowserWorker } from "@cloudflare/puppeteer";
 import { launch } from "@cloudflare/puppeteer";
 import { z } from "zod";
 
+import { withBrowser } from "./browser-budget.ts";
+
 const viewport = { width: 390, height: 844, isMobile: true, deviceScaleFactor: 1 };
 export const geometry = z.object({
   focused: z.boolean(),
@@ -126,20 +128,22 @@ export async function capturePair(
   after: string,
   route: string,
   focus: string,
+  reserve: () => boolean,
 ) {
   const allowedDomains = [before, after].map(
     (origin) => new URL(captureUrl(origin, route)).hostname,
   );
-  const browser = await launch(binding, { guardrails: { allowedDomains } });
-  try {
-    const [baseline, candidate] = await Promise.all([
-      inspect(browser, before, route, focus),
-      inspect(browser, after, route, focus),
-    ]);
-    return { before: baseline, after: candidate };
-  } finally {
-    await browser.close();
-  }
+  if (!reserve()) return null;
+  return withBrowser(
+    async () => launch(binding, { guardrails: { allowedDomains } }),
+    async (browser) => {
+      const [baseline, candidate] = await Promise.all([
+        inspect(browser, before, route, focus),
+        inspect(browser, after, route, focus),
+      ]);
+      return { before: baseline, after: candidate };
+    },
+  );
 }
 
 export function passed(

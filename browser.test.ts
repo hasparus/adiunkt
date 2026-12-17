@@ -11,19 +11,23 @@ test("only the two validated deployments reach Browser Rendering", async () => {
       return new Response("", { status: 403 });
     },
   };
+  let reserved = 0;
+  const reserve = () => ++reserved === 1;
   const before = "https://before.vercel.app";
   const after = "https://after.vercel.app";
   await assert.rejects(
-    capturePair(binding, before, after, "//other.site", ""),
+    capturePair(binding, before, after, "//other.site", "", reserve),
     /Invalid capture URL/,
   );
   await assert.rejects(
-    capturePair(binding, before, "https://other.site", "/", ""),
+    capturePair(binding, before, "https://other.site", "/", "", reserve),
     /Invalid capture URL/,
   );
+  assert.equal(await capturePair(binding, before, after, "/", "", () => false), null);
   assert.equal(launches.length, 0);
+  assert.equal(reserved, 0);
   await assert.rejects(
-    capturePair(binding, before, after, "/", ""),
+    capturePair(binding, before, after, "/", "", reserve),
     /Unable to create new browser/,
   );
   assert.deepEqual(launches, [

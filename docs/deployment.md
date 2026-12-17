@@ -72,3 +72,16 @@ Keep tagged reply addresses private. Test a request, a follow-up and a rejection
 
 Send plain text up to 12,000 characters, without attachments. Messages above 500 KB are rejected.
 Check `adiunkt-failed` and the PR before retrying a failed delivery.
+
+## Browser budget
+
+Poppy reserves three minutes per browser launch, including failures and retries.
+The Iramako Durable Object admits 1,100 launches in any rolling 32 days.
+At [$0.09 per browser hour](https://developers.cloudflare.com/browser-run/pricing/),
+55 reserved hours cost at most $4.95 at list price before included hours.
+The one-minute deadline leaves two minutes for cleanup and idle expiry.
+Unused time stays reserved. Exhaustion blocks publication and leaves the PR open.
+
+This application limit covers one Durable Object. Keep its storage across deployments.
+Check Cloudflare billing separately for actual session duration, concurrent browsers,
+other workloads and plan fees. Cloudflare imposes no maximum lifetime on active sessions.

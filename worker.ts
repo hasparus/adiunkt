@@ -12,6 +12,7 @@ import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 
 import { auth, loginPage } from "./auth.ts";
+import { reserveBrowser } from "./browser-budget.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
 import { github } from "./github.ts";
 import { receive, type Job } from "./poppy.ts";
@@ -19,7 +20,7 @@ import { preamble } from "./prompts.ts";
 import { renderReview as renderPage } from "./review.ts";
 import { picture } from "./shots.ts";
 import { inspectReview, type CheckInput } from "./verification.ts";
-import { Workflow } from "./workflow.ts";
+import { Workflow, browserLimitMessage } from "./workflow.ts";
 
 registerLazyOAuthFlows();
 const deny = () => new Response("Odmowa dostępu", { status: 403 });
@@ -146,8 +147,12 @@ export class Poppy extends DurableObject<Env> {
     origin: this.env.ORIGIN,
     ask: async (input) => this.prompt(input),
     inspect: async (r) =>
-      inspectReview(r, this.git, this.env, async (input, before, after) =>
-        this.prompt(input, [before, after]),
+      inspectReview(
+        r,
+        this.git,
+        this.env,
+        () => reserveBrowser(this.ctx.storage.kv),
+        async (input, before, after) => this.prompt(input, [before, after]),
       ),
   });
   private async processJob(job: Job) {
@@ -254,7 +259,9 @@ export class Poppy extends DurableObject<Env> {
         return await renderReview({
           working: true,
           subject: r.subject,
-          problem: "Nie udało się potwierdzić poprawności zmian.",
+          problem: r.browserLimit
+            ? browserLimitMessage
+            : "Nie udało się potwierdzić poprawności zmian.",
         });
       if (r.stage === "approve" || r.stage === "reject")
         return await renderReview(r.stage === "approve" ? { merged: true } : { rejected: true });

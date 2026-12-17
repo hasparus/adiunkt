@@ -37,6 +37,8 @@ const status = (decision: Decision) =>
   decision === "approve"
     ? "Zmiany zatwierdzone. Aktualizacja iramako.pl może potrwać kilka minut."
     : "Odrzuciłam propozycję. Strona pozostaje bez zmian.";
+export const browserLimitMessage =
+  "Wyczerpałam limit testów w przeglądarce. Zmiany są zapisane, ale nie zostały opublikowane.";
 const problem = "Nie udało mi się potwierdzić poprawności zmian. Nie zostały opublikowane.";
 export class Workflow {
   constructor(services: Service) {
@@ -131,7 +133,12 @@ export class Workflow {
   private async stale(r: Review) {
     if (r.stage === "ready")
       return this.report(r, "To wcześniejsza wiadomość. Aktualna propozycja:\n\n");
-    if (r.stage === "blocked") return this.report(r, problem + " Napisz, co poprawić.", true);
+    if (r.stage === "blocked")
+      return this.report(
+        r,
+        r.browserLimit ? browserLimitMessage : problem + " Napisz, co poprawić.",
+        true,
+      );
     return { text: "Sprawdź stan zmian: " + this.link(r.id) };
   }
   private async reply(job: Job, id: string, ticket: Ticket) {
@@ -197,8 +204,9 @@ export class Workflow {
     }
   }
   private async block(r: Review) {
-    await this.save({ ...r, stage: "blocked" });
-    return this.report(r, problem + " Napisz, co poprawić.\n\n", true);
+    const blocked = { ...r, stage: "blocked" } as const;
+    await this.save(blocked);
+    return this.stale(blocked);
   }
   async timeout(job: Job) {
     const pending = await this.s.storage.pending(job.id);
@@ -226,6 +234,7 @@ export class Workflow {
     if (r.stage === "testing") {
       const check = await inspect(r);
       if (check.status === "pending") return "pending" as const;
+      if (check.status === "budget") return this.block({ ...r, browserLimit: true });
       if (check.status === "repair") {
         if (r.attempt < 3) {
           const next = await this.plan(job, {

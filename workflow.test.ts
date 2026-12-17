@@ -22,6 +22,7 @@ function setup() {
     interpretations: 0,
     repairs: 0,
     waiting: false,
+    exhausted: false,
     fulfilled: true,
     failOnce: false,
     verifications: 0,
@@ -66,6 +67,7 @@ function setup() {
     },
     async inspect() {
       await hooks.inspect?.();
+      if (state.exhausted) return { status: "budget" };
       if (state.waiting) return { status: "pending" };
       if (state.repairs > 0) {
         state.repairs--;
@@ -218,4 +220,16 @@ test("a refusal conflicting with a conditional interpretation cannot trigger edi
       : { permission: "reject" },
   );
   assert.equal(intent.kind, "clarify");
+});
+
+test("the browser limit holds a conditional approval without repairs or publication", async () => {
+  const { flow, state, published, revisions, revise, reviews } = setup();
+  const reply = await revise();
+  state.exhausted = true;
+  const result = await flow.handle(reply);
+  assert.match(z.object({ text: z.string() }).parse(result).text, /limit testów/);
+  assert.equal(reviews.get(job.id)?.stage, "blocked");
+  await assert.rejects(flow.decide(job.id, job.sender, "2", "approve"));
+  assert.deepEqual(published, []);
+  assert.deepEqual(revisions, [42, 42]);
 });

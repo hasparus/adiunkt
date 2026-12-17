@@ -25,6 +25,7 @@ export type Review = {
   context?: string;
   grant?: Grant;
   source?: string;
+  browserLimit?: boolean;
   stage: "publishing" | "testing" | "ready" | "blocked" | Decision;
 };
 export type CheckInput = {
@@ -41,6 +42,7 @@ export async function inspectReview(
   r: Review,
   git: Git,
   env: { BROWSER: BrowserWorker; SHOTS: R2Bucket },
+  reserve: () => boolean,
   audit: Audit,
 ) {
   const checks = await git.review(r.id, r.number, r.head);
@@ -53,13 +55,9 @@ export async function inspectReview(
   if (!checks.ready || !checks.preview) return { status: "pending" } as const;
   const origin = await git.deploymentUrl(r.base, "production");
   if (!origin) return { status: "pending" } as const;
-  const { before, after } = await capturePair(
-    env.BROWSER,
-    origin,
-    checks.preview,
-    r.route,
-    r.focus,
-  );
+  const pair = await capturePair(env.BROWSER, origin, checks.preview, r.route, r.focus, reserve);
+  if (!pair) return { status: "budget" } as const;
+  const { before, after } = pair;
   if (
     [before.metrics, after.metrics].some(
       ({ status }) => status === 401 || status === 403 || status === 429 || status >= 500,
