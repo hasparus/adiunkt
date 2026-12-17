@@ -2,10 +2,9 @@
 
 Website maintenance by email.
 
-Poppy turns requests for [Iramako](https://github.com/hasparus/iramako) into pull requests.
-She checks the preview in a mobile browser and sends a report with before and after screenshots.
-Reply in Polish or English to ask for changes, approve publication or decline.
-The review page also accepts passkeys.
+Adiunkt turns emails into pull requests.
+Checks the preview in a mobile browser and sends a report with before and after screenshots.
+Log into the review page with a passkey or reply to ask for changes, approve or decline.
 
 ## Development
 
