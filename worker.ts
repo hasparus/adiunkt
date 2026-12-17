@@ -72,8 +72,10 @@ export class Poppy extends DurableObject<Env> {
     },
     harness: async ({ storage, context, instrument }) => {
       const seed = authSchema.parse(JSON.parse(this.env.PI_LOGIN));
-      const saved = await this.ctx.storage.get<Credential>("credential");
-      const version = await this.ctx.storage.get<string>("version");
+      const [saved, version] = await Promise.all([
+        this.ctx.storage.get<Credential>("credential"),
+        this.ctx.storage.get<string>("version"),
+      ]);
       await this.provider.credentials.modify("openai-codex", async () =>
         version === seed.version && saved ? saved : seed,
       );

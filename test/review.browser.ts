@@ -1,0 +1,81 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import test from "node:test";
+import { chromium, devices } from "playwright-core";
+import { z } from "zod";
+
+import { renderReview } from "../review.ts";
+
+const gallery = await readFile("dist/gallery/gallery.js");
+const image = Uint8Array.from(
+  atob(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  ),
+  (char) => char.codePointAt(0) ?? 0,
+);
+const executablePath = process.env.CHROME_PATH;
+
+for (const [device, strategy] of [
+  ["Desktop Chrome", "svg"],
+  ["iPhone 13", "webgl"],
+] as const) {
+  test("review in Chromium with the " + device + " profile", async (t) => {
+    const browser = await chromium.launch(
+      executablePath ? { executablePath } : { channel: "chrome" },
+    );
+    t.after(async () => browser.close());
+    const page = await browser.newPage(devices[device]);
+    const errors: string[] = [];
+    page.on("pageerror", (e) => {
+      errors.push(e.message);
+    });
+    page.setDefaultTimeout(10_000);
+    const review = await renderReview({
+      id: "demo",
+      head: "a".repeat(40),
+      subject: "Ulotki zapachów",
+      report: "Obie ulotki są w katalogu.",
+      preview: "https://demo.vercel.app",
+      replyTo: "poppy@example.org",
+      ready: true,
+    });
+    const html = await review.text();
+    const server = createServer((request, response) => {
+      switch (request.url?.split("?")[0] ?? "") {
+        case "/":
+          response.writeHead(200, Object.fromEntries(review.headers)).end(html);
+          break;
+        case "/gallery.js":
+          response.writeHead(200, { "Content-Type": "text/javascript" }).end(gallery);
+          break;
+        case "/before":
+        case "/after":
+          response.writeHead(200, { "Content-Type": "image/png" }).end(image);
+          break;
+        default:
+          response.writeHead(404).end();
+      }
+    });
+    t.after(() => {
+      server.close();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = z.object({ port: z.int().positive() }).parse(server.address());
+    await page.goto("http://127.0.0.1:" + address.port);
+    await page
+      .locator('[data-glass-strategy="' + strategy + '"]')
+      .nth(3)
+      .waitFor();
+    assert.equal(await page.locator("article").textContent(), "Obie ulotki są w katalogu.");
+    await page.getByRole("button", { name: "Powiększ: Po" }).click();
+    await page.getByRole("button", { name: "Zamknij" }).click();
+    await page.getByRole("button", { name: "Odrzuć", exact: true }).click();
+    await page.getByRole("button", { name: "Tak, odrzuć" }).waitFor();
+    await page.keyboard.press("Escape");
+    assert.ok(await page.getByRole("button", { name: "Opublikuj" }).isEnabled());
+    assert.deepEqual(errors, []);
+  });
+}

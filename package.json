@@ -6,12 +6,14 @@
   "type": "module",
   "scripts": {
     "test": "node --test --test-isolation=none *.test.ts",
-    "check": "nub run typecheck && nub run lint && nub run format:check && nub run test && nub run build",
+    "test:browser": "node --test test/review.browser.ts",
+    "check": "nub run typecheck && nub run lint && nub run doctor && nub run format:check && nub run test && nub run build",
     "build": "wrangler deploy --dry-run",
     "dev": "wrangler dev",
     "login": "node login.ts",
     "invite": "node invite.ts",
     "lint": "oxlint",
+    "doctor": "react-doctor . --yes --no-score --no-supply-chain --verbose",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.gallery.json"
@@ -31,6 +33,7 @@
     "postal-mime": "^4.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "simple-liquid-glass": "6.0.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {
@@ -47,6 +50,8 @@
     "oxfmt": "0.83.0",
     "oxlint": "1.94.0",
     "oxlint-tsgolint": "7.0.2007",
+    "playwright-core": "1.66.0",
+    "react-doctor": "0.9.23",
     "tsrs": "0.25.0-ts7.1.0-beta",
     "typescript": "^5.9.3",
     "wrangler": "^4.100.0"

@@ -19,3 +19,6 @@ nub run check
 `nub run dev` starts the Worker. Live requests are disabled by default.
 
 [Deployment and access](docs/deployment.md)
+
+Run `nub run test:browser` after the build to check the review in Chrome.
+Set `CHROME_PATH` to use a local Chromium executable.

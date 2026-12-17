@@ -29,6 +29,8 @@ jobs:
       - run: nub audit --audit-level high
       - run: nub run typecheck
       - run: nub run lint
+      - run: nub run doctor
       - run: nub run format:check
       - run: nub run test
       - run: nub run build
+      - run: nub run test:browser

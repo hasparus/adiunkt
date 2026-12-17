@@ -6,7 +6,7 @@ export default defineConfig({
   ignorePatterns: [...ignorePatterns, ".wrangler"],
   overrides: [
     {
-      files: ["gallery.tsx", "lens.tsx"],
+      files: ["gallery.tsx"],
       rules: {
         "better-tailwindcss/enforce-canonical-classes": "off",
         "better-tailwindcss/no-conflicting-classes": "off",
