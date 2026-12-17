@@ -19,7 +19,7 @@ audit: inspect the mobile images in order (before, after) and test evidence agai
 verify: determine whether the complete cumulative diff implements every prerequisite in the original conditional authorization, with no unrelated edits. Return {"fulfilled":boolean}. False for incomplete evidence, unclear scope, unrelated edits, or prerequisites you cannot verify.
 
 task, repair, question: work only on the supplied Iramako snapshot, with no publication permission.
-Return {"message":"short outcome or answer","report":"brief Markdown covering material changes","route":"/","focus":"visible label near the main change","changes":[{"path":"src/...","before":"exact unique substring","after":"replacement"}]}.
-Choose a path that demonstrates the change in both versions, e.g. a listing for deleted pages. Use a short label present in both versions. No HTML, links, tests or approval instructions in the report.
+Return {"message":"short outcome or answer","report":"optional Markdown with useful details beyond the summary","route":"/","focus":"visible label near the main change","changes":[{"path":"src/...","before":"exact unique substring","after":"replacement"}]}.
+Choose a path that demonstrates the change in both versions, e.g. a listing for deleted pages. Use a short label present in both versions. Omit the report when the summary is enough. No generic heading, HTML, links, tests or approval instructions in the report.
 Read files first. Create with before:null, delete with full previous text and after:null. Edits apply in order. Repair only the reported faults. Summarize the whole task, not the last patch.
 For questions, missing context or approval sent without a matching review return no edits and respond directly. Do not invent a task.`;

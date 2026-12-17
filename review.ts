@@ -1,4 +1,3 @@
-import ArrowDown01Icon from "@hugeicons/core-free-icons/ArrowDown01Icon";
 import Cancel01Icon from "@hugeicons/core-free-icons/Cancel01Icon";
 import Logout01Icon from "@hugeicons/core-free-icons/Logout01Icon";
 import MailReply01Icon from "@hugeicons/core-free-icons/MailReply01Icon";
@@ -54,9 +53,8 @@ figure{margin:28px 0 12px;display:grid;grid-template-columns:repeat(2,minmax(0,1
 figure button{text-align:left;cursor:zoom-in}
 small{display:block;color:#65695f;margin-bottom:8px}
 figure img{display:block;width:100%;aspect-ratio:390/844;border-radius:8px}
-.report h2{margin:0;font-weight:500}
-.report button{display:flex;align-items:center;flex-direction:row-reverse;justify-content:space-between;width:100%;--size:18px}
-.report button[aria-expanded=true]::before{transform:rotate(180deg)}
+article h2{margin-top:20px}
+article :is(ul,ol){padding-left:1.25em;margin:8px 0;color:#52574f}
 footer{position:fixed;inset:auto 0 calc(32px + env(safe-area-inset-bottom));width:fit-content;margin-inline:auto;display:flex;align-items:center;justify-content:center;gap:clamp(8px,3vw,16px);pointer-events:none}
 footer :is(a,button,aside){pointer-events:auto}
 footer>a,footer>button,button[value=approve],header button{display:grid;place-items:center;width:50px;height:50px;border-radius:50%}
@@ -112,7 +110,7 @@ footer:has(canvas) :is(a,button:not([value=reject]))::after{
 @media (forced-colors:active){
  footer canvas{display:none}
  footer :is(a,button){border:1px solid ButtonText!important;color:ButtonText!important;background:ButtonFace!important}
- :is(header,footer,.report) :is(button,a)::before{forced-color-adjust:none;background:ButtonText}
+ :is(header,footer) :is(button,a)::before{forced-color-adjust:none;background:ButtonText}
 }
 :focus-visible{outline:2px solid #47745b;outline-offset:2px}
 .viewer{position:fixed;inset:0;background:#191a18;color:white;z-index:5}
@@ -127,7 +125,6 @@ ${icon("footer>button", Cancel01Icon)}
 ${icon('footer a[href^="mailto"]', MailReply01Icon)}
 ${icon("footer a[target]", ViewIcon)}
 ${icon("button[value=approve]", Tick02Icon)}
-${icon(".report button", ArrowDown01Icon)}
 `;
 
 function comparison(h: Html.H<never>, id: string, head: string) {
@@ -203,12 +200,7 @@ function view(h: Html.H<never>, state: State, agent: string) {
     title,
     state.summary ? h.p(state.summary) : "",
     state.id ? comparison(h, state.id, state.head) : "",
-    state.report?.trim()
-      ? h.div
-          .class("report")
-          .attr("data-report", state.report)
-          .children(h.article(...markdown(h, state.report)))
-      : "",
+    state.report?.trim() ? h.article(...markdown(h, state.report)) : "",
     h.footer(
       h.button
         .attr("popovertarget", "discard")

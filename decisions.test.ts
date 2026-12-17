@@ -148,3 +148,19 @@ test("review header identifies the configured agent and escapes its name", async
     /<header>Adiunkt &amp; Co<form/,
   );
 });
+
+test("the report is visible once, with only the headings its author supplied", async () => {
+  const state = {
+    subject: "Ulotki zapachów",
+    replyTo: "poppy@example.org",
+    head: "a".repeat(40),
+    preview: "https://demo.vercel.app",
+    ready: true,
+  };
+  const page = async (report: string) => (await renderReview({ ...state, report })).text();
+  const plain = await page("W katalogu są obie ulotki.");
+  assert.match(plain, /<article><p>W katalogu są obie ulotki\.<\/p><\/article>/);
+  assert.doesNotMatch(plain, /Szczegóły|data-report|<details|<h2>/);
+  assert.match(await page("## Szczegóły\n\nObie ulotki"), /<article><h2>Szczegóły<\/h2>/);
+  assert.doesNotMatch(await page("   "), /<article>/);
+});
