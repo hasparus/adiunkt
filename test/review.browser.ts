@@ -66,6 +66,17 @@ for (const [device, strategy] of [
     const address = z.object({ port: z.int().positive() }).parse(server.address());
     const url = "http://127.0.0.1:" + address.port;
     const actions = page.locator("footer .action");
+    const trigger = page.locator("footer > button");
+    const dialog = page.getByRole("dialog", { name: "Odrzucić propozycję?" });
+    const cancel = dialog.getByRole("button", { name: "Anuluj" });
+    const waitForMotion = async () =>
+      page.evaluate(
+        'Promise.allSettled(document.querySelector("footer").getAnimations({subtree:true}).map(a => a.finished))',
+      );
+    const waitForClose = async () => {
+      await page.locator("#discard").waitFor({ state: "hidden" });
+      await waitForMotion();
+    };
     await page.route("**/gallery.js", async (route) => route.abort(), { times: 1 });
     await page.emulateMedia({ colorScheme: "dark" });
     await page.goto(url);
@@ -73,6 +84,9 @@ for (const [device, strategy] of [
     assert.equal(await actions.first().isVisible(), false);
     await page.getByRole("button", { name: "Opublikuj" }).waitFor();
     assert.equal(await page.locator("[data-liquid-glass]").count(), 0);
+    await trigger.click();
+    await cancel.click();
+    await waitForClose();
     const background = async () => page.evaluate("getComputedStyle(document.body).backgroundColor");
     const ink = async () =>
       page.evaluate("getComputedStyle(document.querySelector('footer .action')).color");
@@ -100,9 +114,25 @@ for (const [device, strategy] of [
     assert.equal(await page.locator("article").textContent(), "Obie ulotki są w katalogu.");
     await page.getByRole("button", { name: "Powiększ: Po" }).click();
     await page.getByRole("button", { name: "Zamknij" }).click();
-    await page.getByRole("button", { name: "Odrzuć", exact: true }).click();
-    await page.getByRole("button", { name: "Tak, odrzuć" }).waitFor();
+    await page.locator("figure button:focus").waitFor();
+    await trigger.focus();
+    assert.equal(await page.locator(":focus").getAttribute("aria-label"), "Odrzuć");
+    await page.keyboard.press("Enter");
+    await cancel.waitFor();
+    await waitForMotion();
+    assert.equal(await page.locator(":focus").textContent(), "Anuluj");
     await page.keyboard.press("Escape");
+    await waitForClose();
+    assert.equal(await page.locator(":focus").getAttribute("aria-label"), "Odrzuć");
+    const photo = await page.locator("figure button").first().boundingBox();
+    assert.ok(photo);
+    await trigger.click();
+    await cancel.waitFor();
+    const x = photo.x + photo.width / 2;
+    const y = photo.y + photo.height / 2;
+    await (devices[device].hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+    await waitForClose();
+    assert.equal(await page.locator(".viewer").count(), 0);
     assert.ok(await page.getByRole("button", { name: "Opublikuj" }).isEnabled());
     const boxes = await Promise.all(
       (await actions.all()).map(async (action) => {
@@ -121,6 +151,13 @@ for (const [device, strategy] of [
         assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= (a.size + b.size) / 2 + 12);
       }
     }
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await trigger.click();
+    const submission = page.waitForRequest((request) => request.method() === "POST");
+    await dialog.getByRole("button", { name: "Odrzuć" }).click();
+    const form = new URLSearchParams((await submission).postData() ?? "");
+    assert.equal(form.get("choice"), "reject");
+    assert.equal(form.get("head"), "a".repeat(40));
     assert.deepEqual(errors, []);
   });
 }

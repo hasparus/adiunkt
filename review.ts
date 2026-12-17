@@ -71,10 +71,17 @@ footer{
  --diameter:55px;--primary:63px;--radius:89px;
  --offset:calc((var(--primary) - var(--diameter)) / 2);
  --diagonal:calc(var(--offset) + var(--radius) * cos(45deg));
- position:fixed;right:calc(max(21px,50% - 260px) + env(safe-area-inset-right));bottom:calc(21px + env(safe-area-inset-bottom));
- width:calc(var(--diameter) + var(--radius) + var(--offset));aspect-ratio:1;pointer-events:none
+ --right:calc(max(21px,50% - 260px) + env(safe-area-inset-right));
+ --bottom:calc(21px + env(safe-area-inset-bottom));
+ --size-of-menu:calc(var(--diameter) + var(--radius) + var(--offset));
+ --origin:inset(calc(100% - var(--diameter) - var(--offset)) calc(var(--radius) + var(--offset)) var(--offset) calc(100% - var(--size-of-menu)) round 28px);
+ --ease:cubic-bezier(.23,1,.32,1);
+ position:fixed;right:var(--right);bottom:var(--bottom);
+ width:var(--size-of-menu);aspect-ratio:1;pointer-events:none
 }
 footer :is(a,button,aside){pointer-events:auto}
+footer :is(a,button){-webkit-tap-highlight-color:transparent}
+main:has(#discard:popover-open) .proposal{pointer-events:none;interactivity:inert}
 .action,header button{display:grid;place-items:center;width:var(--diameter,44px);aspect-ratio:1;border-radius:50%}
 header button{margin-right:-10px}
 .action{box-shadow:0 0 0 1px var(--rim)}
@@ -94,19 +101,65 @@ button[value=approve]:where(:has([data-liquid-glass]))::after{
  background:linear-gradient(150deg,#113d3154,#002b20a3 52%,#0048375e)
 }
 .action:not(:has([data-liquid-glass])),.action:has([data-glass-strategy=pending]){background:var(--fallback,var(--surface))}
-footer aside{position:fixed;inset:auto 0 min(40svh,178px + env(safe-area-inset-bottom));max-height:55svh;overflow:auto;width:min(92%,460px);color:var(--ink);background:var(--surface);padding:16px;text-align:center;border:1px solid var(--line);border-radius:12px}
+#discard{
+ position:fixed;inset:auto var(--right) var(--bottom) auto;margin:0;
+ width:min(320px,100% - var(--right) - 16px - env(safe-area-inset-left));
+ padding:0;border:0;overflow:visible;background:none;color:var(--ink);
+ filter:drop-shadow(0 5px 14px #0000001c) drop-shadow(0 1px 2px #0000000d)
+}
+#discard::backdrop{pointer-events:auto;background:#11151012}
+#discard:not(:popover-open) button{pointer-events:none}
+#discard section{
+ background:var(--surface);border-radius:26px;box-shadow:inset 0 0 0 1px var(--rim);
+ max-height:calc(100dvh - var(--bottom) - 12px);overflow:auto;
+ clip-path:inset(0 round 26px)
+}
+#discard section>div{padding:19px 14px 14px}
+#discard h2,#discard p{margin:0 6px}
+#discard p{margin-top:3px}
+#discard .choices{margin-top:18px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#discard button{width:100%;border-radius:22px;font-weight:550;background:color-mix(in srgb,currentColor 7%,transparent)}
+#discard button[value=reject]{background:color-mix(in srgb,currentColor 11%,transparent)}
+@media (hover:hover) and (pointer:fine){
+ #discard button:hover{background:color-mix(in srgb,currentColor 16%,transparent)}
+}
+footer:has(:popover-open) .action{pointer-events:none;visibility:hidden;opacity:0}
+@media (prefers-reduced-motion:no-preference){
+ footer>a:first-of-type{--travel-x:calc(var(--diagonal) - var(--offset));--travel-y:var(--travel-x)}
+ footer>a:last-of-type{--travel-y:var(--radius)}
+ footer:has(:popover-open)>form .action,footer:has(:popover-open)>a{
+  transform:translate(var(--travel-x,0px),var(--travel-y,0px)) scale(.24)
+ }
+ .action{transition:transform 190ms var(--ease),opacity 160ms ease-out,visibility 160ms,scale 140ms ease-out}
+ footer>button.action{transition:scale 140ms ease-out,opacity 100ms ease-out 125ms}
+ footer:has(:popover-open)>button.action{transition:scale 140ms ease-out,opacity 100ms ease-out,visibility 100ms}
+ footer:not(:has(:popover-open)) :is(a.action,form .action){transition-delay:60ms,60ms,0ms,0ms}
+ #discard::backdrop{opacity:0;transition:opacity 160ms ease-out,display 160ms allow-discrete,overlay 160ms allow-discrete}
+ #discard:popover-open::backdrop{opacity:1}
+ #discard{transition:display 240ms allow-discrete,overlay 240ms allow-discrete}
+ #discard section{transition:clip-path 240ms cubic-bezier(.32,0,.1,1),opacity 80ms ease-out}
+ #discard section>div{transition:opacity 110ms ease-out 130ms,transform 110ms var(--ease) 130ms}
+ #discard button{transition:transform 140ms ease-out}
+ #discard button:active{transform:scale(.97)}
+ #discard:not(:popover-open) section{clip-path:var(--origin);opacity:0;transition:clip-path 240ms ease-in-out,opacity 80ms ease-out 160ms}
+ #discard:not(:popover-open) section>div{opacity:0;transform:translateY(6px);transition:opacity 65ms ease-out,transform 100ms ease-out}
+ @starting-style{
+  #discard:popover-open::backdrop{opacity:0}
+  #discard:popover-open section{clip-path:var(--origin);opacity:0}
+  #discard:popover-open section>div{opacity:0;transform:translateY(6px)}
+ }
+}
 @keyframes wait-for-glass{from,to{visibility:hidden;opacity:0}}
 @keyframes rise{from{opacity:0;translate:0 12px;filter:blur(2px);visibility:hidden}}
 @media (scripting:enabled){
  .proposal:has(figure)+footer:not(.ready){animation:wait-for-glass 900ms}
 }
 @media (prefers-reduced-motion:no-preference){
- footer.ready .action{animation:rise 210ms cubic-bezier(.23,1,.32,1) var(--delay,0ms) backwards}
+ footer.ready .action{animation:rise 210ms var(--ease) var(--delay,0ms) backwards}
  footer>a:first-of-type{--delay:20ms}
  footer>a:last-of-type{--delay:36ms}
  button[value=approve]{--delay:48ms}
- .action{transition:transform 140ms ease-out}
- .action:active{transform:scale(.97)}
+ .action:active{scale:.97}
 }
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
  .proposal:has(figure)+footer:not(.ready){animation:none}
@@ -223,9 +276,27 @@ function view(h: Html.H<never>, state: State, agent: string) {
       h.aside
         .attr("popover", "auto")
         .attr("id", "discard")
+        .attr("role", "dialog")
+        .attr("aria-labelledby", "discard-title")
+        .attr("aria-describedby", "discard-description")
         .children(
-          h.p("Zamknąć propozycję „", subject, "” bez publikacji?"),
-          decision(h, state.head, "reject", "Tak, odrzuć"),
+          h.section(
+            h.div(
+              h.h2.attr("id", "discard-title").children("Odrzucić propozycję?"),
+              h.p.attr("id", "discard-description").children("Strona pozostanie bez zmian."),
+              h.div
+                .class("choices")
+                .children(
+                  decision(h, state.head, "reject", "Odrzuć"),
+                  h.button
+                    .attr("type", "button")
+                    .attr("popovertarget", "discard")
+                    .attr("popovertargetaction", "hide")
+                    .attr("autofocus", "")
+                    .children("Anuluj"),
+                ),
+            ),
+          ),
         ),
       h.a
         .class("action")
