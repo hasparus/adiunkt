@@ -40,19 +40,28 @@ function Gallery({ shots }: { shots: Shot[] }) {
   );
 }
 
+const dark = matchMedia("(prefers-color-scheme: dark)");
 const solid = matchMedia(
   "(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)",
 );
 function subscribe(notify: () => void) {
+  dark.addEventListener("change", notify);
   solid.addEventListener("change", notify);
   return () => {
+    dark.removeEventListener("change", notify);
     solid.removeEventListener("change", notify);
   };
 }
 
+function appearance() {
+  if (solid.matches) return "solid";
+  return dark.matches ? "dark" : "light";
+}
+
 function GlassActions({ actions }: { actions: Element[] }) {
-  const opaque = useSyncExternalStore(subscribe, () => solid.matches);
-  if (opaque) return null;
+  const scheme = useSyncExternalStore(subscribe, appearance);
+  if (scheme === "solid") return null;
+  const tint = scheme === "dark" ? "rgba(42,46,44,.7)" : "rgba(255,255,255,.49)";
   function reveal() {
     const footer = actions[0]?.closest("footer");
     if (!footer?.getAnimations().length) return;
@@ -74,10 +83,9 @@ function GlassActions({ actions }: { actions: Element[] }) {
         blur={1}
         onDiagnosticsChange={reveal}
         backdropSelector=".proposal"
+        backdropVersion={scheme}
         quality="high"
-        glassColor={
-          action.matches("[value=approve]") ? "rgba(8,74,54,.43)" : "rgba(255,255,255,.49)"
-        }
+        glassColor={action.matches("[value=approve]") ? "rgba(8,74,54,.43)" : tint}
         style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
       />,
       action,

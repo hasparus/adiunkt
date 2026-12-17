@@ -67,16 +67,36 @@ for (const [device, strategy] of [
     const url = "http://127.0.0.1:" + address.port;
     const actions = page.locator("footer .action");
     await page.route("**/gallery.js", async (route) => route.abort(), { times: 1 });
+    await page.emulateMedia({ colorScheme: "dark" });
     await page.goto(url);
     assert.equal(await actions.count(), 4);
     assert.equal(await actions.first().isVisible(), false);
     await page.getByRole("button", { name: "Opublikuj" }).waitFor();
     assert.equal(await page.locator("[data-liquid-glass]").count(), 0);
+    const background = async () => page.evaluate("getComputedStyle(document.body).backgroundColor");
+    const ink = async () =>
+      page.evaluate("getComputedStyle(document.querySelector('footer .action')).color");
+    const darkPage = await background();
+    const darkInk = await ink();
     await page.reload();
     await page
       .locator('[data-glass-strategy="' + strategy + '"]')
       .nth(3)
       .waitFor();
+    const waitForTint = async (color: string) =>
+      actions
+        .first()
+        .locator('[data-liquid-glass] [style*="' + color + '"]')
+        .waitFor();
+    await waitForTint("rgba(42, 46, 44, 0.7)");
+    await page.emulateMedia({ colorScheme: "light" });
+    await waitForTint("rgba(255, 255, 255, 0.49)");
+    assert.notEqual(await background(), darkPage);
+    assert.notEqual(await ink(), darkInk);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await waitForTint("rgba(42, 46, 44, 0.7)");
+    assert.equal(await background(), darkPage);
+    assert.equal(await ink(), darkInk);
     assert.equal(await page.locator("article").textContent(), "Obie ulotki są w katalogu.");
     await page.getByRole("button", { name: "Powiększ: Po" }).click();
     await page.getByRole("button", { name: "Zamknij" }).click();

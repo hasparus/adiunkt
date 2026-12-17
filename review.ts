@@ -41,21 +41,32 @@ function icon(selector: string, paths: typeof ViewIcon) {
 }
 const css = `
 *{box-sizing:border-box}
-body{margin:0;color:#242821;background:#fff;font:16px/1.5 system-ui,sans-serif}
+html{
+ color-scheme:light dark;
+ --page:white;--surface:white;--ink:#242821;--header:#434940;--copy:#52574f;--muted:#65695f;
+ --line:#deded8;--rim:#23332b1c;--focus:#47745b;--danger:#953d29;--blend:multiply
+}
+@media (prefers-color-scheme:dark){
+ html{
+  --page:#141615;--surface:#292c2a;--ink:#f4f6f3;--header:#e0e4df;--copy:#c4c9c3;--muted:#abb2ab;
+  --line:#474c48;--rim:#e8ffef26;--focus:#93d4b0;--danger:#ffa38e;--blend:screen
+ }
+}
+body{margin:0;color:var(--ink);background:var(--page);font:16px/1.5 system-ui,sans-serif}
 main{width:min(100% - 40px,520px);margin:auto;padding-top:16px;overflow-wrap:anywhere}
-.proposal{background:white;min-height:calc(100svh - 16px);padding-bottom:calc(191px + env(safe-area-inset-bottom))}
-header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:20px;color:#434940;font-weight:600}
+.proposal{background:var(--page);min-height:calc(100svh - 16px);padding-bottom:calc(191px + env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:20px;color:var(--header);font-weight:600}
 button,a{font:inherit;color:inherit;cursor:pointer;background:none;padding:0;border:0;text-decoration:none}
 button{min-height:44px;min-width:44px}
 h1,h2,h3,small,code{font:inherit}
 h1,h2{font-weight:650;margin:0}
-p{margin:8px 0;color:#52574f;text-wrap:pretty}
+p{margin:8px 0;color:var(--copy);text-wrap:pretty}
 figure{margin:28px 0 12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 figure button{text-align:left;cursor:zoom-in}
-small{display:block;color:#65695f;margin-bottom:8px}
+small{display:block;color:var(--muted);margin-bottom:8px}
 figure img{display:block;width:100%;aspect-ratio:390/844;border-radius:8px}
 article h2{margin-top:20px}
-article :is(ul,ol){padding-left:1.25em;margin:8px 0;color:#52574f}
+article :is(ul,ol){padding-left:1.25em;margin:8px 0;color:var(--copy)}
 footer{
  --diameter:55px;--primary:63px;--radius:89px;
  --offset:calc((var(--primary) - var(--diameter)) / 2);
@@ -66,24 +77,24 @@ footer{
 footer :is(a,button,aside){pointer-events:auto}
 .action,header button{display:grid;place-items:center;width:var(--diameter,44px);aspect-ratio:1;border-radius:50%}
 header button{margin-right:-10px}
-.action{box-shadow:0 0 0 1px #23332b1c}
+.action{box-shadow:0 0 0 1px var(--rim)}
 .action::before{position:relative;z-index:3;pointer-events:none}
-footer>.action::before{mix-blend-mode:multiply}
-.action:focus-visible{outline:2px solid #123425;box-shadow:0 0 0 5px white}
+footer>.action::before{mix-blend-mode:var(--blend)}
+.action:focus-visible{outline:2px solid var(--ink);box-shadow:0 0 0 5px var(--page)}
 footer>form{position:absolute;bottom:0;right:0}
 footer>.action{position:absolute;bottom:var(--offset);right:var(--offset)}
 footer>form .action{position:relative}
 footer>button.action{right:calc(var(--radius) + var(--offset))}
 footer>a:first-of-type{right:var(--diagonal);bottom:var(--diagonal)}
 footer>a:last-of-type{bottom:calc(var(--radius) + var(--offset))}
-button[value=reject]{color:#953d29}
+button[value=reject]{color:var(--danger)}
 button[value=approve]{width:var(--primary);--size:28px;color:white;--fallback:#164735}
 button[value=approve]:where(:has([data-liquid-glass]))::after{
  content:"";position:absolute;inset:1px;border-radius:inherit;pointer-events:none;z-index:2;
  background:linear-gradient(150deg,#113d3154,#002b20a3 52%,#0048375e)
 }
-.action:not(:has([data-liquid-glass])),.action:has([data-glass-strategy=pending]){background:var(--fallback,white)}
-footer aside{position:fixed;inset:auto 0 min(40svh,178px + env(safe-area-inset-bottom));max-height:55svh;overflow:auto;width:min(92%,460px);background:white;padding:16px;text-align:center;border:1px solid #deded8;border-radius:12px}
+.action:not(:has([data-liquid-glass])),.action:has([data-glass-strategy=pending]){background:var(--fallback,var(--surface))}
+footer aside{position:fixed;inset:auto 0 min(40svh,178px + env(safe-area-inset-bottom));max-height:55svh;overflow:auto;width:min(92%,460px);color:var(--ink);background:var(--surface);padding:16px;text-align:center;border:1px solid var(--line);border-radius:12px}
 @keyframes wait-for-glass{from,to{visibility:hidden;opacity:0}}
 @keyframes rise{from{opacity:0;translate:0 12px;filter:blur(2px);visibility:hidden}}
 @media (scripting:enabled){
@@ -99,7 +110,7 @@ footer aside{position:fixed;inset:auto 0 min(40svh,178px + env(safe-area-inset-b
 }
 @media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
  .proposal:has(figure)+footer:not(.ready){animation:none}
- .action{box-shadow:0 0 0 1px currentColor;background:var(--fallback,white)}
+ .action{box-shadow:0 0 0 1px currentColor;background:var(--fallback,var(--surface))}
  footer>.action::before{mix-blend-mode:normal}
  [data-liquid-glass]{display:none}
  button[value=approve]::after{display:none}
@@ -109,8 +120,8 @@ footer aside{position:fixed;inset:auto 0 min(40svh,178px + env(safe-area-inset-b
  .action:focus-visible{outline-color:Highlight}
  :is(header,footer) :is(button,a)::before{forced-color-adjust:none;background:ButtonText}
 }
-:focus-visible{outline:2px solid #47745b;outline-offset:2px}
-.viewer{position:fixed;inset:0;background:#191a18;color:white;z-index:5}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.viewer{position:fixed;inset:0;background:var(--page);color:var(--ink);z-index:5}
 .slides{height:100%;display:flex}
 .slide{flex:0 0 100%;height:100%;padding:56px 0 74px}
 .slide img{display:block;width:100%;height:100%;object-fit:contain}
@@ -247,7 +258,7 @@ export async function renderReview(state: State, agent = "adiunkt") {
     HtmlServer.renderToHtml(App, {}).pipe(Effect.provideService(HtmlServer.Static, true)),
   );
   return new Response(
-    `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Propozycja zmian</title><style>${css}</style></head><body>${html}${"id" in state && state.id ? '<script defer src="/gallery.js"></script>' : ""}</body></html>`,
+    `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Propozycja zmian</title><style>${css}</style></head><body>${html}${"id" in state && state.id ? '<script defer src="/gallery.js"></script>' : ""}</body></html>`,
     {
       status: "error" in state ? 409 : 200,
       headers: {
