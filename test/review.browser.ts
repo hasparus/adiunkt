@@ -64,7 +64,15 @@ for (const [device, strategy] of [
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = z.object({ port: z.int().positive() }).parse(server.address());
-    await page.goto("http://127.0.0.1:" + address.port);
+    const url = "http://127.0.0.1:" + address.port;
+    const actions = page.locator("footer .action");
+    await page.route("**/gallery.js", async (route) => route.abort(), { times: 1 });
+    await page.goto(url);
+    assert.equal(await actions.count(), 4);
+    assert.equal(await actions.first().isVisible(), false);
+    await page.getByRole("button", { name: "Opublikuj" }).waitFor();
+    assert.equal(await page.locator("[data-liquid-glass]").count(), 0);
+    await page.reload();
     await page
       .locator('[data-glass-strategy="' + strategy + '"]')
       .nth(3)
@@ -76,6 +84,23 @@ for (const [device, strategy] of [
     await page.getByRole("button", { name: "Tak, odrzuć" }).waitFor();
     await page.keyboard.press("Escape");
     assert.ok(await page.getByRole("button", { name: "Opublikuj" }).isEnabled());
+    const boxes = await Promise.all(
+      (await actions.all()).map(async (action) => {
+        const box = await action.boundingBox();
+        assert.ok(box);
+        assert.equal(box.width, box.height);
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2, size: box.width };
+      }),
+    );
+    assert.deepEqual(
+      boxes.map((box) => box.size),
+      [55, 55, 55, 63],
+    );
+    for (const [index, a] of boxes.entries()) {
+      for (const b of boxes.slice(index + 1)) {
+        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= (a.size + b.size) / 2 + 12);
+      }
+    }
     assert.deepEqual(errors, []);
   });
 }

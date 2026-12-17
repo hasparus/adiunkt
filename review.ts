@@ -28,7 +28,7 @@ type State =
 
 function icon(selector: string, paths: typeof ViewIcon) {
   const svg = encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' +
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
       paths.map(([, attrs]) => '<path d="' + attrs.d + '"/>').join("") +
       "</svg>",
   );
@@ -43,7 +43,7 @@ const css = `
 *{box-sizing:border-box}
 body{margin:0;color:#242821;background:#fff;font:16px/1.5 system-ui,sans-serif}
 main{width:min(100% - 40px,520px);margin:auto;padding-top:16px;overflow-wrap:anywhere}
-.proposal{background:white;min-height:calc(100svh - 16px);padding-bottom:calc(158px + env(safe-area-inset-bottom))}
+.proposal{background:white;min-height:calc(100svh - 16px);padding-bottom:calc(191px + env(safe-area-inset-bottom))}
 header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:20px;color:#434940;font-weight:600}
 button,a{font:inherit;color:inherit;cursor:pointer;background:none;padding:0;border:0;text-decoration:none}
 button{min-height:44px;min-width:44px}
@@ -56,27 +56,57 @@ small{display:block;color:#65695f;margin-bottom:8px}
 figure img{display:block;width:100%;aspect-ratio:390/844;border-radius:8px}
 article h2{margin-top:20px}
 article :is(ul,ol){padding-left:1.25em;margin:8px 0;color:#52574f}
-footer{position:fixed;inset:auto 0 calc(32px + env(safe-area-inset-bottom));width:fit-content;margin-inline:auto;display:flex;align-items:center;justify-content:center;gap:clamp(8px,3vw,16px);pointer-events:none}
+footer{
+ --diameter:55px;--primary:63px;--radius:89px;
+ --offset:calc((var(--primary) - var(--diameter)) / 2);
+ --diagonal:calc(var(--offset) + var(--radius) * cos(45deg));
+ position:fixed;right:calc(max(21px,50% - 260px) + env(safe-area-inset-right));bottom:calc(21px + env(safe-area-inset-bottom));
+ width:calc(var(--diameter) + var(--radius) + var(--offset));aspect-ratio:1;pointer-events:none
+}
 footer :is(a,button,aside){pointer-events:auto}
-.action,header button{display:grid;place-items:center;width:50px;height:50px;border-radius:50%}
-header button{width:44px;height:44px;margin-right:-10px}
-.action{position:relative;box-shadow:0 0 0 1px #23332b1c}
+.action,header button{display:grid;place-items:center;width:var(--diameter,44px);aspect-ratio:1;border-radius:50%}
+header button{margin-right:-10px}
+.action{box-shadow:0 0 0 1px #23332b1c}
 .action::before{position:relative;z-index:3;pointer-events:none}
-footer>a{bottom:27px}
-footer>button,button[value=reject]{color:#953d29}
-button[value=approve]{--size:29px;width:57px;height:57px;color:white;--fallback:#174630}
-.action:not(:has([data-liquid-glass])){background:var(--fallback,white)}
-footer aside{position:fixed;inset:auto 0 calc(134px + env(safe-area-inset-bottom));width:min(92%,460px);background:white;padding:16px;text-align:center;border:1px solid #deded8;border-radius:12px}
+footer>.action::before{mix-blend-mode:multiply}
+.action:focus-visible{outline:2px solid #123425;box-shadow:0 0 0 5px white}
+footer>form{position:absolute;bottom:0;right:0}
+footer>.action{position:absolute;bottom:var(--offset);right:var(--offset)}
+footer>form .action{position:relative}
+footer>button.action{right:calc(var(--radius) + var(--offset))}
+footer>a:first-of-type{right:var(--diagonal);bottom:var(--diagonal)}
+footer>a:last-of-type{bottom:calc(var(--radius) + var(--offset))}
+button[value=reject]{color:#953d29}
+button[value=approve]{width:var(--primary);--size:28px;color:white;--fallback:#164735}
+button[value=approve]:where(:has([data-liquid-glass]))::after{
+ content:"";position:absolute;inset:1px;border-radius:inherit;pointer-events:none;z-index:2;
+ background:linear-gradient(150deg,#113d3154,#002b20a3 52%,#0048375e)
+}
+.action:not(:has([data-liquid-glass])),.action:has([data-glass-strategy=pending]){background:var(--fallback,white)}
+footer aside{position:fixed;inset:auto 0 min(40svh,178px + env(safe-area-inset-bottom));max-height:55svh;overflow:auto;width:min(92%,460px);background:white;padding:16px;text-align:center;border:1px solid #deded8;border-radius:12px}
+@keyframes wait-for-glass{from,to{visibility:hidden;opacity:0}}
+@keyframes rise{from{opacity:0;translate:0 12px;filter:blur(2px);visibility:hidden}}
+@media (scripting:enabled){
+ .proposal:has(figure)+footer:not(.ready){animation:wait-for-glass 900ms}
+}
 @media (prefers-reduced-motion:no-preference){
+ footer.ready .action{animation:rise 210ms cubic-bezier(.23,1,.32,1) var(--delay,0ms) backwards}
+ footer>a:first-of-type{--delay:20ms}
+ footer>a:last-of-type{--delay:36ms}
+ button[value=approve]{--delay:48ms}
  .action{transition:transform 140ms ease-out}
  .action:active{transform:scale(.97)}
 }
-@media (prefers-reduced-transparency:reduce),(forced-colors:active){
+@media (prefers-reduced-transparency:reduce),(prefers-contrast:more),(forced-colors:active){
+ .proposal:has(figure)+footer:not(.ready){animation:none}
+ .action{box-shadow:0 0 0 1px currentColor;background:var(--fallback,white)}
+ footer>.action::before{mix-blend-mode:normal}
  [data-liquid-glass]{display:none}
- .action{background:var(--fallback,white)}
+ button[value=approve]::after{display:none}
 }
 @media (forced-colors:active){
  .action{border:1px solid ButtonText;color:ButtonText;background:ButtonFace}
+ .action:focus-visible{outline-color:Highlight}
  :is(header,footer) :is(button,a)::before{forced-color-adjust:none;background:ButtonText}
 }
 :focus-visible{outline:2px solid #47745b;outline-offset:2px}

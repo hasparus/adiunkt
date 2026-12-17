@@ -40,7 +40,9 @@ function Gallery({ shots }: { shots: Shot[] }) {
   );
 }
 
-const solid = matchMedia("(prefers-reduced-transparency: reduce), (forced-colors: active)");
+const solid = matchMedia(
+  "(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)",
+);
 function subscribe(notify: () => void) {
   solid.addEventListener("change", notify);
   return () => {
@@ -51,15 +53,30 @@ function subscribe(notify: () => void) {
 function GlassActions({ actions }: { actions: Element[] }) {
   const opaque = useSyncExternalStore(subscribe, () => solid.matches);
   if (opaque) return null;
+  function reveal() {
+    const footer = actions[0]?.closest("footer");
+    if (!footer?.getAnimations().length) return;
+    if (
+      actions.every((action) =>
+        action.querySelector(
+          '[data-glass-strategy="webgl"], [data-glass-strategy="svg"], [data-glass-strategy="blur"]',
+        ),
+      )
+    ) {
+      footer.classList.add("ready");
+    }
+  }
   return actions.map((action) =>
     createPortal(
       <LiquidGlass
         aria-hidden="true"
         material="clear"
+        blur={1}
+        onDiagnosticsChange={reveal}
         backdropSelector=".proposal"
         quality="high"
         glassColor={
-          action.matches("[value=approve]") ? "rgba(12,75,53,.81)" : "rgba(255,255,255,.44)"
+          action.matches("[value=approve]") ? "rgba(8,74,54,.43)" : "rgba(255,255,255,.49)"
         }
         style={{ position: "absolute", inset: 0, pointerEvents: "none" }}
       />,
