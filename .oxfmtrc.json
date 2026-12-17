@@ -11,5 +11,5 @@
       "unknown"
     ]
   },
-  "ignorePatterns": ["nub.lock", ".wrangler"]
+  "ignorePatterns": ["nub.lock", ".wrangler", ".agents/skills", ".claude/skills"]
 }
