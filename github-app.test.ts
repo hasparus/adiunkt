@@ -3,8 +3,9 @@ import { generateKeyPairSync, verify } from "node:crypto";
 import test from "node:test";
 import { z } from "zod";
 
-import { installationToken } from "./github-app.ts";
-import { github } from "./github.ts";
+import { issue } from "./github-app.ts";
+import { github, installationToken } from "./github.ts";
+import { iramako } from "./repositories.ts";
 
 const decode = (s: string) => atob(s.replaceAll("-", "+").replaceAll("_", "/"));
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -59,7 +60,7 @@ test("one signed exchange per renewal, scoped to Iramako", async (t) => {
       expires_at: new Date(Date.now() + 3_600_000).toISOString(),
     });
   });
-  const get = installationToken(credentials);
+  const get = installationToken(async () => issue(credentials, iramako));
   assert.deepEqual(await Promise.all([get(), get()]), ["test-1", "test-1"]);
   t.mock.timers.tick(3_539_000);
   assert.equal(await get(), "test-1");
@@ -70,7 +71,7 @@ test("one signed exchange per renewal, scoped to Iramako", async (t) => {
 });
 
 test("reject broad, suspended or foreign installations before token issuance", async (t) => {
-  const get = installationToken(credentials);
+  const get = installationToken(async () => issue(credentials, iramako));
   let installed = installation;
   const mock = t.mock.method(globalThis, "fetch", () => Response.json(installed));
   for (const override of [
@@ -96,4 +97,21 @@ test("retry once on revoked credentials, never on a permission denial", async (t
   status = 403;
   await assert.rejects(git.snapshot(), /GitHub 403/);
   assert.deepEqual(seen, ["Bearer original", "Bearer fresh", "Bearer original"]);
+});
+
+test("separate agents never share credentials even within one installation", async (t) => {
+  const other = { owner: "hasparus", name: "second-fixture" };
+  t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {
+    if (url.endsWith("/installation")) return Response.json(installation);
+    const scope = z
+      .object({ repositories: z.tuple([z.string()]) })
+      .parse(JSON.parse(z.string().parse(init.body)));
+    return Response.json({
+      token: scope.repositories[0],
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+  });
+  const a = installationToken(async () => issue(credentials, iramako));
+  const b = installationToken(async () => issue(credentials, other));
+  assert.deepEqual(await Promise.all([a(), b(), a()]), ["iramako", "second-fixture", "iramako"]);
 });

@@ -1,8 +1,9 @@
 import { z } from "zod";
 
-import { repository } from "./github-app.ts";
 import { applyChange, allowedPath, canPublish, type Change } from "./poppy.ts";
+import { iramako } from "./repositories.ts";
 
+const repository = iramako.owner + "/" + iramako.name;
 const title = "Poppy · zmiany w witrynie Iramako";
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const ref = z.object({ sha });
@@ -249,7 +250,9 @@ export function github(getToken: (invalid?: string) => Promise<string>) {
             .max(1)
             .parse(
               await api(
-                "/pulls?state=all&head=" + encodeURIComponent("hasparus:" + head) + "&per_page=2",
+                "/pulls?state=all&head=" +
+                  encodeURIComponent(iramako.owner + ":" + head) +
+                  "&per_page=2",
               ),
             )[0]
         : pull.parse(await scopedPull(id, existing));
@@ -329,5 +332,21 @@ export function github(getToken: (invalid?: string) => Promise<string>) {
         await api("/pulls/" + number + "/merge", { sha: expected, merge_method: "squash" }, "PUT"),
       );
     },
+  };
+}
+
+export function installationToken(issue: () => Promise<{ token: string; refreshAt: number }>) {
+  let cached: Awaited<ReturnType<typeof issue>> | undefined;
+  let pending: ReturnType<typeof issue> | undefined;
+  return async (invalid?: string) => {
+    if (cached && cached.token !== invalid && Date.now() < cached.refreshAt) return cached.token;
+    cached = undefined;
+    pending ??= issue();
+    try {
+      cached = await pending;
+      return cached.token;
+    } finally {
+      pending = undefined;
+    }
   };
 }

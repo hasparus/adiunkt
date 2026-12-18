@@ -11,11 +11,12 @@ import { Lifecycle } from "agents/lifecycle";
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 
+import type { PoppyGitHub } from "./github-service.ts";
+
 import { auth, loginPage } from "./auth.ts";
 import { reserveBrowser } from "./browser-budget.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
-import { installationToken } from "./github-app.ts";
-import { github } from "./github.ts";
+import { github, installationToken } from "./github.ts";
 import { receive, type Job } from "./poppy.ts";
 import { preamble } from "./prompts.ts";
 import { renderReview as renderPage } from "./review.ts";
@@ -34,8 +35,7 @@ interface Env {
   LIVE: string;
   MODEL: string;
   PI_LOGIN: string;
-  GITHUB_APP_ID: string;
-  GITHUB_APP_PRIVATE_KEY: string;
+  GITHUB: Service<PoppyGitHub>;
   ORIGIN: string;
   AGENT_NAME?: string;
   DEVICES: string;
@@ -53,7 +53,7 @@ const authSchema = z
   })
   .loose();
 export class Poppy extends DurableObject<Env> {
-  private readonly git = github(installationToken(this.env));
+  private readonly git = github(installationToken(async () => this.env.GITHUB.issueToken()));
   private makeModels() {
     const { storage } = this.ctx;
     const credentials = new (class extends InMemoryCredentialStore {

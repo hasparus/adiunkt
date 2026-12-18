@@ -24,6 +24,7 @@
       "new_sqlite_classes": ["Poppy"]
     }
   ],
+  "services": [{ "binding": "GITHUB", "service": "adiunkt-github", "entrypoint": "PoppyGitHub" }],
   "send_email": [
     {
       "name": "EMAIL"

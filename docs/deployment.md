@@ -5,14 +5,20 @@ Use a test repository and mailbox for the first deployment.
 
 ## GitHub and Vercel
 
-[Register a private GitHub App](https://github.com/settings/apps/new?name=adiunkt-iramako&url=https%3A%2F%2Fadiunkt.palestra.sh&public=false&webhook_active=false&contents=write&pull_requests=write&checks=read&statuses=read&deployments=read) under `hasparus`.
+[Register Adiunkt once](https://github.com/settings/apps/new?name=adiunkt-palestra&url=https%3A%2F%2Fadiunkt.palestra.sh&public=true&webhook_active=false&contents=write&pull_requests=write&checks=read&statuses=read&deployments=read) and allow installation on other accounts.
 Disable webhooks. Grant write access to contents and pull requests and read access to checks,
-commit statuses and deployments. Install on **Only select repositories** → `hasparus/iramako`.
-Keep this app dedicated to Poppy.
+commit statuses and deployments. Each owner installs the app on **Only select repositories**.
 
-Store the numeric App ID and a generated PEM private key as Worker secrets.
-Keep the key outside the checkout. The Worker discovers the installation and renews its
-repository-scoped token in memory. To rotate the key, upload a new one before revoking the old one.
+Store the numeric App ID and generated PEM key only on the private `adiunkt-github` Worker.
+Keep the key outside the checkout. Rotate it by uploading the replacement before revoking the old key.
+
+Each agent deployment binds to a named service entrypoint with a fixed repository.
+`PoppyGitHub` requests tokens for `hasparus/iramako` only. No caller supplies a repository or
+installation ID. The agent caches the token in memory until one minute before expiry.
+
+For another agent, add a trusted owner and repository in `repositories.ts` and a dedicated
+entrypoint in `github-service.ts`. Bind the new Worker only to that entrypoint. Keep its
+mailbox, sender list, storage and queue separate. Installing the app alone grants no agent access.
 
 Require checks on `main`, prohibit direct pushes and bypasses, and enable squash merges.
 Treat build scripts and dependencies as untrusted. Keep secrets out of PR builds and limit CI tokens to read access.
@@ -36,9 +42,10 @@ Configure these variables in `wrangler.jsonc`. Keep `LIVE` set to `no` during se
 
 ```sh
 ./node_modules/.bin/wrangler login
+./node_modules/.bin/wrangler deploy --config wrangler.github.jsonc
+./node_modules/.bin/wrangler secret put GITHUB_APP_ID --config wrangler.github.jsonc
+./node_modules/.bin/wrangler secret put GITHUB_APP_PRIVATE_KEY --config wrangler.github.jsonc < /path/to/private-key.pem
 ./node_modules/.bin/wrangler deploy
-./node_modules/.bin/wrangler secret put GITHUB_APP_ID
-./node_modules/.bin/wrangler secret put GITHUB_APP_PRIVATE_KEY < /path/to/private-key.pem
 ./node_modules/.bin/wrangler secret put SENDERS
 nub run login
 ```

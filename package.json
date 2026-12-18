@@ -8,7 +8,7 @@
     "test": "node --test --test-isolation=none *.test.ts",
     "test:browser": "node --test test/review.browser.ts",
     "check": "nub run typecheck && nub run lint && nub run doctor && nub run format:check && nub run test && nub run build",
-    "build": "wrangler deploy --dry-run",
+    "build": "wrangler deploy --dry-run --config wrangler.github.jsonc && wrangler deploy --dry-run",
     "dev": "wrangler dev",
     "login": "node login.ts",
     "invite": "node invite.ts",

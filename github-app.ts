@@ -1,11 +1,11 @@
 import { sign } from "node:crypto";
 import { z } from "zod";
 
-export const repository = "hasparus/iramako";
-type Credentials = { GITHUB_APP_ID: string; GITHUB_APP_PRIVATE_KEY: string };
+import type { Repository } from "./repositories.ts";
+export type Credentials = { GITHUB_APP_ID: string; GITHUB_APP_PRIVATE_KEY: string };
 const installation = z.object({
   id: z.int().positive(),
-  account: z.object({ login: z.literal("hasparus") }),
+  account: z.object({ login: z.string() }),
   repository_selection: z.literal("selected"),
   suspended_at: z.null(),
 });
@@ -13,7 +13,8 @@ const access = z.object({ token: z.string().min(1), expires_at: z.iso.datetime()
 const encode = (value: z.core.util.JSONType) =>
   btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
-async function issue(env: Credentials) {
+export async function issue(env: Credentials, repo: Repository) {
+  const repository = repo.owner + "/" + repo.name;
   const now = Math.floor(Date.now() / 1000);
   const iss = z
     .string()
@@ -41,10 +42,13 @@ async function issue(env: Credentials) {
     if (!response.ok) throw new Error("GitHub App " + response.status);
     return response.json();
   }
-  const { id } = installation.parse(await request("/repos/" + repository + "/installation"));
+  const { id, account } = installation.parse(
+    await request("/repos/" + repository + "/installation"),
+  );
+  if (account.login !== repo.owner) throw new Error("Unexpected installation owner");
   const result = access.parse(
     await request("/app/installations/" + id + "/access_tokens", {
-      repositories: ["iramako"],
+      repositories: [repo.name],
       permissions: {
         contents: "write",
         pull_requests: "write",
@@ -58,20 +62,4 @@ async function issue(env: Credentials) {
   if (!Number.isFinite(refreshAt) || refreshAt <= Date.now())
     throw new Error("Expired GitHub credential");
   return { token: result.token, refreshAt };
-}
-
-export function installationToken(env: Credentials) {
-  let cached: Awaited<ReturnType<typeof issue>> | undefined;
-  let pending: ReturnType<typeof issue> | undefined;
-  return async (invalid?: string) => {
-    if (cached && cached.token !== invalid && Date.now() < cached.refreshAt) return cached.token;
-    cached = undefined;
-    pending ??= issue(env);
-    try {
-      cached = await pending;
-      return cached.token;
-    } finally {
-      pending = undefined;
-    }
-  };
 }
