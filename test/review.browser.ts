@@ -244,6 +244,7 @@ test("the private link exchanges its fragment before loading the board", async (
   );
   t.after(async () => browser.close());
   const page = await browser.newPage(devices["iPhone 13"]);
+  await page.clock.install();
   const token = "a".repeat(48);
   const origin = "https://example.org/tasks/poppy";
   let exchanged = false;
@@ -263,4 +264,8 @@ test("the private link exchanges its fragment before loading the board", async (
   assert.equal(page.url(), origin);
   assert.equal(exchanged, true);
   assert.equal(await page.locator("#identity").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Odśwież" }).count(), 0);
+  const refresh = page.waitForRequest(origin, { timeout: 5000 });
+  await page.clock.fastForward(30_100);
+  await refresh;
 });

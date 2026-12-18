@@ -205,3 +205,19 @@ test("sandbox reviews require successful checks and no deployment URL", async (t
   assert.equal(checks.ready, true);
   assert.equal(checks.preview, null);
 });
+
+test("the board reads a safe website from GitHub and reuses it between polls", async (t) => {
+  let homepage: string | null = "https://example.com/site";
+  const fetcher = t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(url, "https://api.github.com/repos/owner/site");
+    return Response.json({ homepage });
+  });
+  const client = () => github("owner/site", async () => "test");
+  const repo = client();
+  assert.equal((await repo.website())?.href, homepage);
+  assert.equal((await repo.website())?.href, homepage);
+  assert.equal(fetcher.mock.callCount(), 1);
+  for (homepage of [null, "", "javascript:alert(1)", "https://user:pass@example.com"]) {
+    assert.equal(await client().website(), null);
+  }
+});

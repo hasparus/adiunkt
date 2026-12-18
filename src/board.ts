@@ -47,6 +47,7 @@ export function board(
   kv: SyncKvStorage,
   env: Env,
   record: (id: string, entry: Entry) => void,
+  website?: () => Promise<URL | null>,
 ) {
   function avatar(value?: string) {
     if (value !== undefined) {
@@ -220,7 +221,7 @@ export function board(
     const cards = Array.from(kv.list<RecordCard>({ prefix: "board:" }), ([, card]) => card)
       .filter((card) => card.sender === owner)
       .sort((a, b) => (a.rank ?? -1) - (b.rank ?? -1) || b.updated - a.updated);
-    return boardPage(agent, cards, env.REPOSITORY, avatar(), admin);
+    return boardPage(agent, cards, env.REPOSITORY, avatar(), admin, await website?.());
   }
   return { accept, update, page, avatar };
 }

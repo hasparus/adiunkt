@@ -101,7 +101,7 @@ export function github(
         method: body ? method : "GET",
         body: body ? JSON.stringify(body) : null,
         redirect: "manual",
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.timeout(route === "" ? 3000 : 20_000),
       });
     const token = await getToken();
     const first = await send(token);
@@ -293,7 +293,25 @@ export function github(
     return { number: created.number, head: revision };
   }
 
+  let homepage: URL | null = null;
+  let refreshAt = 0;
   return {
+    async website() {
+      if (Date.now() < refreshAt) return homepage;
+      refreshAt = Date.now() + 60_000;
+      try {
+        const { homepage: raw } = z.object({ homepage: z.string().nullish() }).parse(await api(""));
+        const url = raw ? URL.parse(raw) : null;
+        homepage =
+          url && ["https:", "http:"].includes(url.protocol) && !url.username && !url.password
+            ? url
+            : null;
+        refreshAt = Date.now() + 900_000;
+      } catch {
+        return homepage;
+      }
+      return homepage;
+    },
     read,
     review,
     propose,

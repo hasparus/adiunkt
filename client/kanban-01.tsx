@@ -138,8 +138,8 @@ function TaskBoard({ initial, titles }: { initial: Columns; titles: string[] }) 
       setSaving(false);
     }
   }
-  const sync = useEffectEvent(async (manual: boolean) => {
-    if (saving || dragging.current || (!manual && document.hidden)) return;
+  const sync = useEffectEvent(async () => {
+    if (saving || dragging.current || document.hidden) return;
     const tick = ++generation.current;
     try {
       const response = await fetch(location.pathname);
@@ -153,20 +153,14 @@ function TaskBoard({ initial, titles }: { initial: Columns; titles: string[] }) 
         return;
       }
       setColumns(snapshot(grid));
-      setStatus(manual ? "Odświeżono" : "");
+      setStatus("");
     } catch {
       setStatus("Brak połączenia. Spróbuję za chwilę.");
     }
   });
   useEffect(() => {
-    const refresh = document.querySelector<HTMLButtonElement>(".action")!;
-    const manual = () => void sync(true);
-    const timer = setInterval(() => void sync(false), 30_000);
-    refresh.addEventListener("click", manual);
-    return () => {
-      clearInterval(timer);
-      refresh.removeEventListener("click", manual);
-    };
+    const timer = setInterval(() => void sync(), 30_000);
+    return () => clearInterval(timer);
   }, []);
   return (
     <>

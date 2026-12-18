@@ -39,11 +39,16 @@ async function serialize(response: Response) {
 }
 export class Task extends DurableObject<Env> {
   private readonly history = journal(this.ctx.storage.sql);
+  private readonly token = installationToken(async () =>
+    this.env.GITHUB.issueToken(this.env.REPOSITORY),
+  );
+  private readonly git = github(this.env.REPOSITORY, this.token, this.env.AGENT_NAME);
   private readonly tasks = board(
     this.env.AGENT_NAME,
     this.ctx.storage.kv,
     this.env,
     this.history.record,
+    this.git.website,
   );
   async sessions(url: string) {
     return serialize(this.history.read(this.env.AGENT_NAME, new URL(url)));
@@ -66,8 +71,7 @@ export class Task extends DurableObject<Env> {
   private busy = false;
   private async prepare(job: Job, costs: Usage) {
     if (!job.text) return "Wyślij proszę wiadomość bez załączników, do 12 000 znaków.";
-    const token = installationToken(async () => this.env.GITHUB.issueToken(this.env.REPOSITORY));
-    const git = github(this.env.REPOSITORY, token, this.env.AGENT_NAME);
+    const { token, git } = this;
     let proposal = await this.ctx.storage.get<Proposal>("plan");
     if (!proposal) {
       proposal = await plan(

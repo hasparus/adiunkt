@@ -61,7 +61,6 @@ const allowed = (env: Env) => env.SENDERS.split(",").map((s) => s.trim().toLower
 export class Poppy extends DurableObject<Env> {
   private readonly history = journal(this.ctx.storage.sql);
   private readonly current = new AsyncLocalStorage<string>();
-  private readonly tasks = board("poppy", this.ctx.storage.kv, this.env, this.history.record);
   async accept(job: Job) {
     await this.tasks.accept(job);
   }
@@ -74,6 +73,13 @@ export class Poppy extends DurableObject<Env> {
     this.env.GITHUB.issueToken(this.env.REPOSITORY),
   );
   private readonly git = github(this.env.REPOSITORY, this.token, "poppy", !this.env.WEB);
+  private readonly tasks = board(
+    "poppy",
+    this.ctx.storage.kv,
+    this.env,
+    this.history.record,
+    this.git.website,
+  );
   private readonly provider = inference(this.env, this.ctx.storage.kv);
   async draft(input: string, image?: string) {
     if (!enabled(this.env)) throw new Error("Inference disabled");
