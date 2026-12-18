@@ -20,6 +20,7 @@ Bind each agent to its own entrypoint on `adiunkt-github`.
 | `MuminekGitHub` | `MUMINEK_REPOSITORIES` |
 | `MusselGitHub`  | `MUSSEL_REPOSITORIES`  |
 
+Set each broker secret with `nubx cf workers secrets update <NAME> --worker adiunkt-github`.
 Each secret lists comma-separated `owner/repo` grants. Add repositories to both the GitHub
 installation and the relevant secret. Omitting the target selects the first entry.
 Each token covers one repository. Keep token caches separate per repository.
@@ -38,7 +39,8 @@ Create queues `adiunkt-jobs` and `adiunkt-failed`, and private R2 bucket `adiunk
 Restrict queue producers to this Worker. Set retention for screenshots under `verified/`.
 Enable Browser Run, Email Routing and outbound Email Service.
 
-Configure these variables in `wrangler.jsonc`. Keep `LIVE` set to `no` during setup.
+Set `MODEL` in `cloudflare.config.ts`. Export the remaining variables before deploying Poppy.
+Leave `ADIUNKT_LIVE` unset during initial setup.
 
 | Variable     | Value                                                    |
 | ------------ | -------------------------------------------------------- |
@@ -48,13 +50,13 @@ Configure these variables in `wrangler.jsonc`. Keep `LIVE` set to `no` during se
 | `AGENT_NAME` | Display name on the review page. Defaults to `adiunkt`.  |
 
 ```sh
-./node_modules/.bin/wrangler login
-./node_modules/.bin/wrangler deploy --config wrangler.github.jsonc
-./node_modules/.bin/wrangler secret put GITHUB_APP_ID --config wrangler.github.jsonc
-./node_modules/.bin/wrangler secret put GITHUB_APP_PRIVATE_KEY --config wrangler.github.jsonc < /path/to/private-key.pem
-./node_modules/.bin/wrangler deploy
-./node_modules/.bin/wrangler secret put SENDERS
-./node_modules/.bin/wrangler secret put ADMIN_EMAIL
+nubx cf auth login
+nubx cf deploy --mode github
+nubx cf workers secrets update GITHUB_APP_ID --worker adiunkt-github
+nubx cf workers secrets update GITHUB_APP_PRIVATE_KEY --worker adiunkt-github --type secret_text < /path/to/private-key.pem
+nubx cf deploy
+nubx cf workers secrets update SENDERS --worker adiunkt
+nubx cf workers secrets update ADMIN_EMAIL --worker adiunkt
 nub run login
 ```
 
@@ -83,11 +85,11 @@ on the preview audit. This gate controls publication. PR builds still run before
 
 ## Passkeys
 
-Set `LIVE` to `yes`, redeploy, then issue an invitation from a trusted administrator machine.
+Deploy with `ADIUNKT_LIVE=yes nubx cf deploy`, then issue an invitation from a trusted administrator machine.
 
 ```sh
 nub run invite https://poppy.example.org editor@example.org
-./node_modules/.bin/wrangler secret put DEVICES < .devices.json
+nubx cf workers secrets update DEVICES --worker adiunkt --type secret_text < .devices.json
 ```
 
 Share the single-use link privately outside email. It expires in 15 minutes.
@@ -122,10 +124,10 @@ other workloads and plan fees. Cloudflare imposes no maximum lifetime on active 
 
 ## PR-only mailboxes
 
-Use `wrangler.assistant.jsonc` with `--env muminek` or `--env mussel`.
+Use `nubx cf deploy --mode muminek` or `nubx cf deploy --mode mussel`.
 For each environment, create the two configured queues and set `INBOX`, `SENDERS`
 and `REPOSITORY` as Worker secrets. Route only the exact mailbox. Deploy with
-`--var LIVE:yes` after testing the GitHub installation and model access.
+`ADIUNKT_LIVE=yes` after testing the GitHub installation and model access.
 
 Each Worker owns its queue and task storage. The private `Drafting` binding on
 `adiunkt` runs a fresh request without tools or conversation history. Test generation

@@ -1,5 +1,4 @@
 {
-  "overrides": [{ "files": ["wrangler.jsonc"], "options": { "trailingComma": "none" } }],
   "sortImports": {
     "groups": [
       "type-import",
@@ -11,5 +10,5 @@
       "unknown"
     ]
   },
-  "ignorePatterns": ["nub.lock", ".wrangler", ".agents/skills", ".claude/skills"]
+  "ignorePatterns": ["nub.lock", ".wrangler", ".cloudflare", ".agents/skills", ".claude/skills"]
 }

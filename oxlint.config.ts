@@ -3,7 +3,7 @@ import { defineConfig } from "oxlint";
 
 export default defineConfig({
   extends: [baseConfig],
-  ignorePatterns: [...ignorePatterns, ".wrangler"],
+  ignorePatterns: [...ignorePatterns, ".wrangler", ".cloudflare"],
   overrides: [
     {
       files: ["src/gallery.tsx"],

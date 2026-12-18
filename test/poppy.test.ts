@@ -1,9 +1,9 @@
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
 import { z } from "zod";
 
+import config from "../cloudflare.config.ts";
 import { github } from "../src/github.ts";
 import { receive, applyChange, canPublish, allowedPath, answer } from "../src/poppy.ts";
 import { renderReview } from "../src/review.ts";
@@ -129,13 +129,38 @@ test("GitHub merge call pins the approved head and targets Iramako only", async 
   assert.ok(urls.at(-1)?.endsWith("/pulls/1/merge"));
 });
 test("configured model exists in subscription provider", () => {
-  const provider = openaiCodexProvider();
-  const config = z
-    .object({ vars: z.object({ MODEL: z.string() }) })
-    .parse(JSON.parse(readFileSync("wrangler.jsonc", "utf8")));
-  assert.ok(provider.getModels().some((m) => m.id === config.vars.MODEL));
+  const { worker } = config({ mode: undefined, isPreview: false });
+  assert.ok("env" in worker && "MODEL" in worker.env);
+  const { MODEL } = worker.env;
+  assert.ok(
+    openaiCodexProvider()
+      .getModels()
+      .some((m) => m.id === MODEL.value),
+  );
 });
-
+test("each Worker gets its own GitHub entrypoint and job queue", () => {
+  for (const [mode, agent] of [
+    ["poppy", "Poppy"],
+    ["muminek", "Muminek"],
+    ["mussel", "Mussel"],
+  ] as const) {
+    const { worker } = config({ mode, isPreview: false });
+    const name = mode === "poppy" ? "adiunkt" : "adiunkt-" + mode;
+    assert.equal(worker.name, name);
+    assert.ok("env" in worker);
+    assert.deepEqual(worker.env.GITHUB, {
+      type: "worker",
+      worker: "adiunkt-github",
+      exportName: agent + "GitHub",
+    });
+    assert.deepEqual(worker.env.JOBS, { type: "queue", name: name + "-jobs" });
+    assert.equal(worker.workersDev, false);
+    assert.equal(worker.previewUrls, false);
+  }
+  const { worker } = config({ mode: "github", isPreview: false });
+  assert.equal(worker.name, "adiunkt-github");
+  assert.equal("env" in worker, false);
+});
 test("review form pins the reviewed commit and escapes email subjects", async () => {
   const state = {
     head: "a".repeat(40),

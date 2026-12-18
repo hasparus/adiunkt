@@ -25,10 +25,14 @@ try {
     "Store this session in the adiunkt Cloudflare Worker secret PI_LOGIN? Type adiunkt to confirm: ",
   );
   if (consent.trim() === "adiunkt") {
-    const result = spawnSync("wrangler", ["secret", "put", "PI_LOGIN"], {
-      input: JSON.stringify({ ...login, version: randomUUID() }),
-      stdio: ["pipe", "inherit", "inherit"],
-    });
+    const result = spawnSync(
+      "cf",
+      ["workers", "secrets", "update", "PI_LOGIN", "--worker", "adiunkt", "--type", "secret_text"],
+      {
+        input: JSON.stringify({ ...login, version: randomUUID() }),
+        stdio: ["pipe", "inherit", "inherit"],
+      },
+    );
     if (result.status !== 0) throw new Error("Secret upload failed");
   } else process.stdout.write("Login discarded.\n");
 } finally {
