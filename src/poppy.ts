@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { digest } from "./auth.ts";
 import { incoming } from "./decisions.ts";
+import { attachment } from "./media.ts";
 export type Job = {
   token?: string;
   id: string;
@@ -86,7 +87,17 @@ export async function receive(
   return job;
 }
 
+export const edits = z
+  .array(
+    z.strictObject({
+      path: z.string(),
+      before: z.string().nullable(),
+      after: z.string().nullable(),
+    }),
+  )
+  .max(50);
 export const answer = z.strictObject({
+  attachments: z.array(attachment).max(4).optional(),
   focus: z.string().max(120).optional(),
   report: z.string().max(6000).optional(),
   route: z
@@ -95,15 +106,7 @@ export const answer = z.strictObject({
     .max(200)
     .optional(),
   message: z.string().trim().min(1).max(4000),
-  changes: z
-    .array(
-      z.strictObject({
-        path: z.string(),
-        before: z.string().nullable(),
-        after: z.string().nullable(),
-      }),
-    )
-    .max(50),
+  changes: edits,
 });
 export type Change = z.infer<typeof answer>["changes"][number];
 export function sourcePath(path: string) {

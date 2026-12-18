@@ -41,7 +41,7 @@ for (const [device, strategy] of [
       replyTo: "poppy@example.org",
       ready: true,
     });
-    const html = await review.text();
+    let html = await review.text();
     const server = createServer((request, response) => {
       switch (request.url?.split("?")[0] ?? "") {
         case "/":
@@ -50,6 +50,7 @@ for (const [device, strategy] of [
         case "/gallery.js":
           response.writeHead(200, { "Content-Type": "text/javascript" }).end(gallery);
           break;
+        case "/media":
         case "/before":
         case "/after":
           response.writeHead(200, { "Content-Type": "image/png" }).end(image);
@@ -158,6 +159,30 @@ for (const [device, strategy] of [
     const form = new URLSearchParams((await submission).postData() ?? "");
     assert.equal(form.get("choice"), "reject");
     assert.equal(form.get("head"), "a".repeat(40));
+    for (const media of [[], [{ id: "1.jpg", label: "Widok" }]]) {
+      html = await (
+        await renderReview({
+          id: "demo",
+          head: "b".repeat(40),
+          subject: "Wynik",
+          preview: null,
+          media,
+          replyTo: "poppy@example.org",
+          ready: true,
+        })
+      ).text();
+      await page.goto(url);
+      await page.getByRole("button", { name: "Opublikuj" }).waitFor();
+      assert.equal(await actions.count(), 3);
+      assert.equal(await page.locator("footer a[target]").count(), 0);
+      if (media.length > 0) {
+        await page.getByRole("button", { name: "Powiększ: Widok" }).click();
+        await page.getByRole("button", { name: "Zamknij" }).click();
+      }
+      await trigger.click();
+      await cancel.click();
+      await waitForClose();
+    }
     assert.deepEqual(errors, []);
   });
 }

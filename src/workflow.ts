@@ -9,6 +9,7 @@ import {
   type Ticket,
   type Decision,
 } from "./decisions.ts";
+import { mediaFor } from "./media.ts";
 import { answer, type Job } from "./poppy.ts";
 import { authorized, inspectReview, type Grant, type Review } from "./verification.ts";
 
@@ -23,6 +24,7 @@ type Service = {
   };
   git: Pick<ReturnType<typeof github>, "diff" | "snapshot" | "propose" | "publish" | "close">;
   ask: Interpret;
+  local?: boolean;
   inspect: (r: Review) => ReturnType<typeof inspectReview>;
   origin: string;
   repository: string;
@@ -101,19 +103,23 @@ export class Workflow {
     const { current, request, mode, grant } = work;
     const snapshot = await this.s.git.snapshot(current?.head);
     const plan = answer.parse(
-      await this.s.ask({
-        mode,
-        subject: job.subject,
-        text: request,
-        previous: current?.summary,
-        base: snapshot.base,
-        paths: snapshot.paths,
-      }),
+      await this.s.ask(
+        {
+          mode,
+          subject: job.subject,
+          text: request,
+          previous: current?.summary,
+          base: snapshot.base,
+          paths: snapshot.paths,
+        },
+        job.id,
+      ),
     );
+    const evidence = this.s.local ? { media: mediaFor(job.id, plan.attachments) } : {};
     if (mode === "question" || plan.changes.length === 0) {
       if (current && mode !== "repair")
         await this.save({ ...current, context: (request + "\n" + plan.message).slice(0, 6000) });
-      return { text: plan.message };
+      return { text: plan.message, ...evidence };
     }
     const id = current?.id ?? job.id;
     const pr = await this.s.git.propose(
@@ -125,6 +131,7 @@ export class Workflow {
     );
     const r: Review = {
       ...pr,
+      ...evidence,
       id,
       base: current?.base ?? snapshot.base,
       token: random(),
@@ -263,6 +270,7 @@ export class Workflow {
       text:
         mail.text + "\n\nhttps://github.com/" + this.s.repository + "/pull/" + r.number + "/files",
       token: mail.token,
+      ...(r.media && { media: r.media }),
     });
     return { text: escalation.reason + " " + waiting };
   }
@@ -335,12 +343,13 @@ export class Workflow {
     if (blocked) return { subject: r.subject, token: r.token, text: intro.trim() };
     return {
       subject: r.subject,
+      ...(r.media && { media: r.media }),
       token: r.token,
       text:
         intro +
         (r.escalation ? r.escalation.reason + "\n\n" : "") +
         r.summary +
-        "\n\nPorównaj zmiany: " +
+        "\n\nZobacz propozycję: " +
         this.link(r.id) +
         "\n\nMożesz też odpowiedzieć na tę wiadomość. Napisz, czy opublikować zmiany lub co poprawić.",
     };

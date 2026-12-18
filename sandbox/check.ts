@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile, unlink } from "node:fs/promises";
+import { dirname } from "node:path";
+import { json } from "node:stream/consumers";
+import { setTimeout as delay } from "node:timers/promises";
+import { chromium, type Browser } from "playwright-core";
+
+import { run } from "./protocol.ts";
+
+const { route, files, selector, width, height, settings, steps, video } = run.parse(
+  await json(process.stdin),
+);
+const origin = "http://127.0.0.1:" + settings.port;
+const [program, ...args] = settings.command;
+assert.equal(new URL(route, origin).origin, origin);
+for (const file of [
+  "package.json",
+  ...["bun.lock", "package-lock.json"].filter((path) =>
+    existsSync(import.meta.dirname + "/deps/" + path),
+  ),
+])
+  assert.ok(
+    (await readFile(file)).equals(await readFile(import.meta.dirname + "/deps/" + file)),
+    "Rebuild the sandbox dependencies",
+  );
+
+async function inspect(browser: Browser) {
+  if (
+    await fetch(origin).then(
+      () => true,
+      () => false,
+    )
+  )
+    throw new Error("Dev port already in use");
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(settings.env))
+    env[key] =
+      value === "$TEMP"
+        ? "/tmp/" + randomUUID()
+        : value === "$ORIGIN"
+          ? origin
+          : value === "$RANDOM"
+            ? randomUUID()
+            : value;
+  const server = spawn(program, args, {
+    detached: true,
+    stdio: ["ignore", "ignore", "inherit"],
+    env: {
+      PATH: process.env.PATH,
+      HOME: "/tmp",
+      PORT: String(settings.port),
+      HOST: "127.0.0.1",
+      ...env,
+    },
+  });
+  const page = await browser.newPage({
+    viewport: { width, height },
+    locale: "pl-PL",
+    ...(video && { recordVideo: { dir: "/tmp", size: { width, height } } }),
+  });
+  page.setDefaultTimeout(5000);
+  try {
+    let ready = false;
+    for (let i = 0; i < 80; i++) {
+      if (server.exitCode !== null) break;
+      try {
+        const response = await fetch(origin + route, { signal: AbortSignal.timeout(35_000) });
+        await response.body?.cancel();
+        ready = true;
+        break;
+      } catch {
+        await delay(250);
+      }
+    }
+    assert.ok(ready, "Dev server unavailable");
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.name));
+    const response = await page.goto(origin + route, { waitUntil: "networkidle", timeout: 40_000 });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+    });
+    for (const step of steps) {
+      const target = page.locator(step.selector).first();
+      if (step.action === "click") await target.click();
+      if (step.action === "press") await target.press(step.value);
+      if (step.action === "fill") await target.fill(step.value);
+      if (step.action === "hover") await target.hover();
+      if (step.action === "scroll") await target.scrollIntoViewIfNeeded();
+    }
+    await delay(video ? 900 : 200);
+    const elements = await page.evaluate((query) => {
+      const matches = [...document.querySelectorAll(query)].slice(0, 12);
+      if (query !== "body") matches[0]?.scrollIntoView({ block: "center", behavior: "instant" });
+      return matches.map((el) => {
+        const { x, y, width, height } = el.getBoundingClientRect();
+        const { fontSize, lineHeight, padding, margin, gap, display, alignItems } =
+          getComputedStyle(el);
+        return {
+          tag: el.tagName,
+          x,
+          y,
+          width,
+          height,
+          fontSize,
+          lineHeight,
+          padding,
+          margin,
+          gap,
+          display,
+          alignItems,
+        };
+      });
+    }, selector || "body");
+    const metrics = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth > innerWidth + 1,
+      blank: !document.body.textContent.trim(),
+      broken: [...document.images].filter((image) => image.complete && !image.naturalWidth).length,
+      viteError: Boolean(document.querySelector("vite-error-overlay")),
+    }));
+    const jpeg = await page.screenshot({ type: "jpeg", quality: 80, animations: "disabled" });
+    const recording = page.video();
+    const { pathname } = new URL(page.url());
+    await page.close();
+    const clip = recording
+      ? (await readFile(await recording.path())).toString("base64")
+      : undefined;
+    return {
+      elements,
+      clip,
+      pathname,
+      jpeg: jpeg.toString("base64"),
+      status: response?.status(),
+      errors: errors.length,
+      ...metrics,
+    };
+  } finally {
+    if (server.pid && server.exitCode === null) process.kill(-server.pid, "SIGKILL");
+    if (!page.isClosed()) await page.close();
+  }
+}
+
+const browser = await chromium.launch({ executablePath: "/usr/bin/chromium" });
+try {
+  for (const [path, content] of Object.entries(files)) {
+    assert.ok(!path.startsWith("/") && !path.split("/").includes(".."));
+    await mkdir(dirname(path), { recursive: true });
+    await (content === null ? unlink(path) : writeFile(path, content));
+  }
+  process.stdout.write(JSON.stringify(await inspect(browser)));
+} finally {
+  await browser.close();
+}

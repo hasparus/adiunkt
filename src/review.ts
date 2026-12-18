@@ -6,6 +6,8 @@ import ViewIcon from "@hugeicons/core-free-icons/ViewIcon";
 import { Effect, Schema } from "effect";
 import { Html, HtmlServer } from "effect/ui/html";
 
+import type { Attachment } from "./media.ts";
+
 import { markdown } from "./markdown.ts";
 
 type State =
@@ -14,6 +16,7 @@ type State =
       head: string;
       ready: boolean;
       preview: string | null;
+      media?: Attachment[];
       subject: string;
       summary?: string;
       report?: string;
@@ -64,7 +67,9 @@ p{margin:8px 0;color:var(--copy);text-wrap:pretty}
 figure{margin:28px 0 12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 figure button{text-align:left;cursor:zoom-in}
 small{display:block;color:var(--muted);margin-bottom:8px}
-figure img{display:block;width:100%;aspect-ratio:390/844;border-radius:8px}
+figure img,video{display:block;width:100%;height:auto;border-radius:8px}
+figure>:only-child{grid-column:1/-1}
+video{max-height:70svh;margin:8px 0 16px}
 article h2{margin-top:20px}
 article :is(ul,ol){padding-left:1.25em;margin:8px 0;color:var(--copy)}
 footer{
@@ -93,7 +98,7 @@ footer>.action{position:absolute;bottom:var(--offset);right:var(--offset)}
 footer>form .action{position:relative}
 footer>button.action{right:calc(var(--radius) + var(--offset))}
 footer>a:first-of-type{right:var(--diagonal);bottom:var(--diagonal)}
-footer>a:last-of-type{bottom:calc(var(--radius) + var(--offset))}
+footer>a[target]{bottom:calc(var(--radius) + var(--offset))}
 button[value=reject]{color:var(--danger)}
 button[value=approve]{width:var(--primary);--size:28px;color:white;--fallback:#164735}
 button[value=approve]:where(:has([data-liquid-glass]))::after{
@@ -188,9 +193,18 @@ ${icon("footer a[target]", ViewIcon)}
 ${icon("button[value=approve]", Tick02Icon)}
 `;
 
-function comparison(h: Html.H<never>, id: string, head: string) {
+function comparison(h: Html.H<never>, id: string, head: string, media?: Attachment[]) {
+  const file = (name: string) =>
+    "/media?id=" +
+    encodeURIComponent(id) +
+    "&v=" +
+    encodeURIComponent(head) +
+    "&file=" +
+    encodeURIComponent(name);
   function shot(side: string, label: string) {
-    const url = "/" + side + "?id=" + encodeURIComponent(id) + "&v=" + encodeURIComponent(head);
+    const url = media
+      ? file(side)
+      : "/" + side + "?id=" + encodeURIComponent(id) + "&v=" + encodeURIComponent(head);
     return h.a
       .attr("href", url)
       .attr("target", "_blank")
@@ -199,6 +213,24 @@ function comparison(h: Html.H<never>, id: string, head: string) {
         h.small(label),
         h.img.attr("src", url).attr("alt", "Powiększ widok strony: " + label),
       );
+  }
+  if (media) {
+    const photos = media.filter((item) => item.id.endsWith(".jpg"));
+    const videos = media.filter((item) => item.id.endsWith(".webm"));
+    return h.div(
+      photos.length > 0 ? h.figure(...photos.map((item) => shot(item.id, item.label))) : "",
+      ...videos.map((item) =>
+        h.div(
+          h.small(item.label),
+          h.video
+            .attr("src", file(item.id))
+            .attr("controls", "")
+            .attr("playsinline", "")
+            .attr("preload", "metadata")
+            .attr("aria-label", item.label),
+        ),
+      ),
+    );
   }
   return h.figure(shot("before", "Przed"), shot("after", "Po"));
 }
@@ -248,10 +280,10 @@ function view(h: Html.H<never>, state: State, agent: string) {
   const title = h.h1(subject);
   if ("working" in state && state.problem)
     return h.main(header, title, h.p("Publikacja wstrzymana"), h.p(state.problem));
-  if ("working" in state || !state.ready || !state.preview)
+  if ("working" in state || !state.ready || (!state.preview && !state.media))
     return h.main(header, title, h.p("Sprawdzam zmiany. Gdy będą gotowe, dostaniesz e-mail."));
-  const preview = new URL(state.preview);
-  if (state.route) preview.pathname = state.route;
+  const preview = state.preview ? new URL(state.preview) : null;
+  if (state.route && preview) preview.pathname = state.route;
   const mailto =
     "mailto:" +
     state.replyTo +
@@ -264,7 +296,7 @@ function view(h: Html.H<never>, state: State, agent: string) {
         header,
         title,
         state.summary ? h.p(state.summary) : "",
-        state.id ? comparison(h, state.id, state.head) : "",
+        state.id ? comparison(h, state.id, state.head, state.media) : "",
         state.report?.trim() ? h.article(...markdown(h, state.report)) : "",
       ),
     h.footer(
@@ -303,13 +335,15 @@ function view(h: Html.H<never>, state: State, agent: string) {
         .attr("href", mailto)
         .attr("aria-label", "Odpisz na wiadomość")
         .attr("title", "Odpisz na wiadomość"),
-      h.a
-        .class("action")
-        .attr("href", preview.href)
-        .attr("target", "_blank")
-        .attr("rel", "noopener noreferrer")
-        .attr("title", "Podgląd")
-        .attr("aria-label", "Podgląd"),
+      preview
+        ? h.a
+            .class("action")
+            .attr("href", preview.href)
+            .attr("target", "_blank")
+            .attr("rel", "noopener noreferrer")
+            .attr("title", "Podgląd")
+            .attr("aria-label", "Podgląd")
+        : "",
       decision(h, state.head, "approve", "Opublikuj"),
     ),
   );
@@ -337,7 +371,7 @@ export async function renderReview(state: State, agent = "adiunkt") {
         "Cache-Control": "no-store",
         "Referrer-Policy": "same-origin",
         "Content-Security-Policy":
-          "default-src 'none'; img-src 'self' data:; connect-src 'self'; script-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+          "default-src 'none'; img-src 'self' data:; media-src 'self'; connect-src 'self'; script-src 'self'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
       },
     },
   );

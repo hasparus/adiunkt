@@ -1,13 +1,17 @@
 import { DurableObject } from "cloudflare:workers";
+import { z } from "zod";
 
 import type { MuminekGitHub, MusselGitHub } from "./github-service.ts";
 import type { Drafting } from "./worker.ts";
 
+import { previewTool, type PreviewEnv } from "./dev-server.ts";
 import { plan, type Proposal } from "./draft.ts";
 import { github, installationToken } from "./github.ts";
+import { attachment, attachments, mediaFor, type Media } from "./media.ts";
 import { receive, type Job } from "./poppy.ts";
+export { DevServer } from "./dev-server.ts";
 
-interface Env {
+interface Env extends PreviewEnv {
   Tasks: DurableObjectNamespace<Task>;
   JOBS: Queue<Job>;
   EMAIL: SendEmail;
@@ -15,7 +19,6 @@ interface Env {
   SENDERS: string;
   LIVE: string;
   AGENT_NAME: "muminek" | "mussel";
-  REPOSITORY: string;
   GITHUB: Service<MuminekGitHub> | Service<MusselGitHub>;
   AI: Service<Drafting>;
 }
@@ -25,26 +28,39 @@ export class Task extends DurableObject<Env> {
   private busy = false;
   private async prepare(job: Job) {
     if (!job.text) return "Wyślij proszę wiadomość bez załączników, do 12 000 znaków.";
-    const git = github(
-      this.env.REPOSITORY,
-      installationToken(async () => this.env.GITHUB.issueToken(this.env.REPOSITORY)),
-      this.env.AGENT_NAME,
-    );
+    const token = installationToken(async () => this.env.GITHUB.issueToken(this.env.REPOSITORY));
+    const git = github(this.env.REPOSITORY, token, this.env.AGENT_NAME);
     let proposal = await this.ctx.storage.get<Proposal>("plan");
     if (!proposal) {
-      proposal = await plan(job, git, async (input) => this.env.AI.complete(input));
-      await this.ctx.storage.put("plan", proposal);
+      proposal = await plan(
+        job,
+        git,
+        async (input, image) => this.env.AI.complete(input, image),
+        this.env.WEB ? previewTool(this.env, job.id, git, token) : undefined,
+      );
+      const { changes, attachments } = proposal.result;
+      if (!this.env.WEB && attachments?.length) throw new Error("Inspection unavailable");
+      if (this.env.WEB && (changes.length > 0 || attachments?.length))
+        await this.env.DevServer.getByName(job.id).confirm(
+          proposal.base,
+          changes,
+          attachments?.map((item) => item.id) ?? [],
+        );
     }
     const { base, tree, result } = proposal;
-    if (result.changes.length === 0) return result.message;
+    const media = mediaFor(job.id, result.attachments);
+    if (result.changes.length === 0) return { text: result.message, media };
+    await this.ctx.storage.put("plan", proposal);
     const pr = await git.propose(job.id, base, tree, result.changes);
-    return (
-      result.message +
-      "\n\nPropozycja do sprawdzenia na GitHubie:\nhttps://github.com/" +
-      this.env.REPOSITORY +
-      "/pull/" +
-      pr.number
-    );
+    return {
+      media,
+      text:
+        result.message +
+        "\n\nPropozycja do sprawdzenia na GitHubie:\nhttps://github.com/" +
+        this.env.REPOSITORY +
+        "/pull/" +
+        pr.number,
+    };
   }
   async run(job: Job, attempt: number) {
     if (this.env.LIVE !== "yes" || job.token || !allowed(this.env).includes(job.sender)) return;
@@ -52,7 +68,7 @@ export class Task extends DurableObject<Env> {
     this.busy = true;
     try {
       const { storage } = this.ctx;
-      let reply = await storage.get<string | false>("reply");
+      let reply = await storage.get<string | { text: string; media: Media } | false>("reply");
       if (reply === false) return;
       if (!reply) {
         try {
@@ -72,6 +88,15 @@ export class Task extends DurableObject<Env> {
         await storage.put("reply", reply);
         await storage.delete("plan");
       }
+      const mail = z
+        .union([
+          z.string().transform((text) => ({ text, media: undefined })),
+          z.object({
+            text: z.string(),
+            media: z.object({ scope: z.string(), items: z.array(attachment) }),
+          }),
+        ])
+        .parse(reply);
       await this.env.EMAIL.send({
         from: this.env.INBOX,
         to: job.sender,
@@ -81,7 +106,10 @@ export class Task extends DurableObject<Env> {
             .replaceAll(/[\r\n]/g, " ")
             .replace(/^(Re: )+/i, "")
             .slice(0, 150),
-        text: reply + "\n\n" + this.env.AGENT_NAME,
+        attachments: await attachments(mail.media, async (scope, id) =>
+          this.env.DevServer.getByName(scope).file(id),
+        ),
+        text: mail.text + "\n\n" + this.env.AGENT_NAME,
         headers: { "Auto-Submitted": "auto-replied" },
       });
       await storage.put("reply", false);

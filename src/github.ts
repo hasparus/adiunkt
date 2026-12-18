@@ -71,6 +71,7 @@ export function github(
   repository: string,
   getToken: (invalid?: string) => Promise<string>,
   agent: "poppy" | "muminek" | "mussel" = "poppy",
+  requirePreview = true,
 ) {
   const title =
     agent === "poppy" ? "Poppy · zmiany w witrynie Iramako" : agent + " · propozycja zmian";
@@ -185,7 +186,7 @@ export function github(
     const [statusData, runData, preview] = await Promise.all([
       api("/commits/" + expected + "/status"),
       api("/commits/" + expected + "/check-runs?per_page=100"),
-      deployment(expected, "preview"),
+      requirePreview ? deployment(expected, "preview") : { url: null, failed: false },
     ]);
     const statuses = z
       .object({ state: z.string(), statuses: z.array(z.unknown()) })
@@ -207,7 +208,7 @@ export function github(
         !pr.draft &&
         pr.mergeable !== false &&
         pr.mergeable !== null &&
-        preview.url !== null &&
+        (!requirePreview || preview.url !== null) &&
         runs.total_count === runs.check_runs.length &&
         canPublish(pr.state, pr.head.sha, expected, checks),
     };

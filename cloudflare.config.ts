@@ -1,4 +1,4 @@
-import { bindings, defineConfig, exports, triggers } from "cf/config";
+import { bindings, defineConfig, defineContainer, exports, triggers } from "cf/config";
 
 const common = {
   compatibilityDate: "2026-04-01",
@@ -23,7 +23,22 @@ export default defineConfig(({ mode }) => {
     : mode === "muminek"
       ? "MuminekGitHub"
       : "MusselGitHub";
+  const billing = process.env.ADIUNKT_BILLING;
+  if (billing && billing !== "openai" && billing !== "anthropic")
+    throw new Error("Unknown API provider");
+  const web = process.env.ADIUNKT_WEB;
+  const container = defineContainer({
+    name: name + "-web",
+    schedulingPolicy: "durable-object",
+    images: { web: { dockerfile: "./sandbox/Dockerfile" } },
+  });
+  const containers = web ? [container] : [];
+  const DevServer = web
+    ? exports.durableObject({ storage: "sqlite", container })
+    : exports.durableObject({ storage: "sqlite" });
   const env = {
+    DevServer: bindings.durableObject({ worker: name, exportName: "DevServer" }),
+    ...(web && { WEB: bindings.text(web) }),
     LIVE: bindings.text(live ? "yes" : "no"),
     EMAIL: bindings.sendEmail({}),
     JOBS: bindings.queue({ name: jobs }),
@@ -37,6 +52,7 @@ export default defineConfig(({ mode }) => {
   };
   if (mode === "muminek" || mode === "mussel")
     return {
+      containers,
       worker: {
         ...common,
         name,
@@ -48,32 +64,31 @@ export default defineConfig(({ mode }) => {
           Tasks: bindings.durableObject({ worker: name, exportName: "Task" }),
           AI: bindings.worker({ worker: "adiunkt", exportName: "Drafting" }),
         },
-        exports: { Task: exports.durableObject({ storage: "sqlite" }) },
+        exports: { DevServer, Task: exports.durableObject({ storage: "sqlite" }) },
       },
     };
   const { INBOX, ORIGIN, AGENT_NAME } = process.env;
   if (live && (!INBOX || !ORIGIN)) throw new Error("Set INBOX and ORIGIN for Poppy");
   return {
+    containers,
     worker: {
       ...common,
       name,
       entrypoint: "src/worker.ts",
-      triggers: [
-        triggers.scheduled({ schedule: "17 7 * * *" }),
-        triggers.queue({ ...queue, maxRetries: 18 }),
-      ],
+      triggers: [triggers.queue({ ...queue, maxRetries: 18 })],
       env: {
         ...env,
         ...(INBOX && { INBOX: bindings.text(INBOX) }),
         ...(ORIGIN && { ORIGIN: bindings.text(ORIGIN) }),
         ...(AGENT_NAME && { AGENT_NAME: bindings.text(AGENT_NAME) }),
         REPOSITORY: bindings.text("hasparus/iramako"),
-        MODEL: bindings.text("gpt-5.6-sol"),
+        BILLING: bindings.text(billing || "off"),
+        MODEL: bindings.text(billing === "anthropic" ? "claude-sonnet-5-5" : "gpt-5.6-sol"),
         SHOTS: bindings.r2({ name: "adiunkt-previews" }),
         Poppy: bindings.durableObject({ worker: name, exportName: "Poppy" }),
         BROWSER: bindings.browser({}),
       },
-      exports: { Poppy: exports.durableObject({ storage: "sqlite" }) },
+      exports: { DevServer, Poppy: exports.durableObject({ storage: "sqlite" }) },
     },
   };
 });

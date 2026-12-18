@@ -1,5 +1,6 @@
-import { ModelsError } from "@earendil-works/pi-ai/models";
 import { z } from "zod";
+
+import type { Media } from "./media.ts";
 
 export const impact = z.enum(["routine", "site", "catalog", "data", "security"]);
 const reasons = {
@@ -31,32 +32,5 @@ export type Notice = {
   subject: string;
   text: string;
   token?: string;
+  media?: Media;
 };
-
-export async function checkSession(
-  resolve: () => Promise<object | undefined>,
-  admin: string,
-  version: string,
-  notify: (notice: Notice) => Promise<void>,
-) {
-  try {
-    if (await resolve()) return true;
-  } catch (error) {
-    if (
-      admin &&
-      error instanceof ModelsError &&
-      error.code === "oauth" &&
-      error.cause instanceof Error &&
-      /^OpenAI Codex token refresh failed \((400|401|403)\)/.test(error.cause.message)
-    ) {
-      await notify({
-        notice: "login",
-        id: "login:" + version,
-        sender: admin,
-        subject: "Adiunkt · zaloguj się ponownie",
-        text: "Nie udało się odnowić sesji ChatGPT. W katalogu adiunkt uruchom nub run login i potwierdź zapis w Cloudflare.",
-      });
-    }
-  }
-  return false;
-}

@@ -3,7 +3,7 @@
 Poppy runs on Cloudflare Workers. Pi Durable stores sessions in a SQLite Durable Object.
 Use a test repository and mailbox for the first deployment.
 
-## GitHub and Vercel
+## GitHub
 
 [Register Adiunkt once](https://github.com/settings/apps/new?name=adiunkt-palestra&url=https%3A%2F%2Fadiunkt.palestra.sh&public=true&webhook_active=false&contents=write&pull_requests=write&checks=read&statuses=read&deployments=read) and allow installation on other accounts.
 Disable webhooks. Grant write access to contents and pull requests and read access to checks,
@@ -30,8 +30,9 @@ for each site so pending reviews stay attached to their original repository.
 
 Require checks on `main`, prohibit direct pushes and bypasses, and enable squash merges.
 Treat build scripts and dependencies as untrusted. Keep secrets out of PR builds and limit CI tokens to read access.
-Configure Vercel to deploy previews for PRs and production from `main`.
-Browser Run needs reachable `vercel.app` deployment URLs reported by `vercel[bot]` for both builds.
+Poppy publishes by merging the PR. Configure production deployment from `main`.
+With a local dev server, GitHub checks suffice. Without one, Poppy uses Browser Run and
+expects reachable `vercel.app` URLs from `vercel[bot]` for both the PR and production.
 
 ## Cloudflare
 
@@ -39,15 +40,15 @@ Create queues `adiunkt-jobs` and `adiunkt-failed`, and private R2 bucket `adiunk
 Restrict queue producers to this Worker. Set retention for screenshots under `verified/`.
 Enable Browser Run, Email Routing and outbound Email Service.
 
-Set `MODEL` in `cloudflare.config.ts`. Export the remaining variables before deploying Poppy.
+Export variables before deploying Poppy.
 Leave `ADIUNKT_LIVE` unset during initial setup.
 
-| Variable     | Value                                                    |
-| ------------ | -------------------------------------------------------- |
-| `ORIGIN`     | Permanent HTTPS origin without a trailing slash          |
-| `INBOX`      | Lowercase sender mailbox, up to 15 characters before `@` |
-| `MODEL`      | Model available to the account and the pinned Pi catalog |
-| `AGENT_NAME` | Display name on the review page. Defaults to `adiunkt`.  |
+| Variable          | Value                                                    |
+| ----------------- | -------------------------------------------------------- |
+| `ORIGIN`          | Permanent HTTPS origin without a trailing slash          |
+| `INBOX`           | Lowercase sender mailbox, up to 15 characters before `@` |
+| `ADIUNKT_BILLING` | `openai` or `anthropic`. Unset disables inference.       |
+| `AGENT_NAME`      | Display name on the review page. Defaults to `adiunkt`.  |
 
 ```sh
 nubx cf auth login
@@ -57,15 +58,17 @@ nubx cf workers secrets update GITHUB_APP_PRIVATE_KEY --worker adiunkt-github --
 nubx cf deploy
 nubx cf workers secrets update SENDERS --worker adiunkt
 nubx cf workers secrets update ADMIN_EMAIL --worker adiunkt
-nub run login
 ```
 
 `SENDERS` is a comma-separated list of lowercase email addresses.
-`nub run login` uses Pi's ChatGPT device flow and uploads the session to `PI_LOGIN` on confirmation.
-The live Worker checks OAuth daily at 07:17 UTC and before prompts. Rejected refreshes
-(400, 401 or 403) trigger a login reminder to the administrator, deduplicated by login version.
-Check account permissions for unattended use. Restrict access to Worker secrets and Durable Object
-storage, which holds refresh tokens, email content and repository data.
+Store one project API key on `adiunkt` with `nubx cf workers secrets update OPENAI_API_KEY --worker adiunkt`
+or `nubx cf workers secrets update ANTHROPIC_API_KEY --worker adiunkt`. Set `ADIUNKT_BILLING` to match.
+The Worker uses OpenAI Responses or Anthropic Messages. There is no provider fallback.
+Keep personal subscriptions and OAuth sessions out of Worker storage.
+
+For prepaid Claude usage, choose a separate Console organization with auto-reload off.
+Check its balance and billing arrangement before activation. Invoiced accounts can accrue overages.
+Restrict access to Worker secrets and Durable Objects, which hold mail, project content and session data.
 
 Bind the Worker to the custom domain at `ORIGIN`. Rate-limit `/auth/*`.
 Route `INBOX` and its plus-addresses to the Worker. Verify that Email Routing preserves the full
@@ -109,7 +112,31 @@ Keep tagged reply addresses private. Test a request, a follow-up and a rejection
 Send plain text up to 12,000 characters, without attachments. Messages above 500 KB are rejected.
 Check `adiunkt-failed` and the PR before retrying a failed delivery.
 
-## Browser budget
+## Local inspection
+
+Set up a separate Docker build context for each deployment. Copy a trusted revision’s
+`package.json` and exactly one lockfile (`bun.lock` or `package-lock.json`) into an empty
+`sandbox/deps/`. Rebuild when either file changes. The image installs without lifecycle scripts.
+
+```sh
+export ADIUNKT_WEB='{"command":["bun","run","dev","--host","127.0.0.1","--port","6174"],"port":6174}'
+nubx cf build --mode muminek
+```
+
+Keep the variable set when deploying. The optional `env` map accepts test data.
+`$TEMP`, `$RANDOM` and `$ORIGIN` expand to a temporary path, UUID and local origin.
+Use disposable data only. The profile is visible to project code.
+
+Each inspection starts a fresh offline Cloudflare Container with the pinned GitHub archive,
+proposed edits and Chromium. The agent can inspect a route, interact, measure elements
+and choose up to four JPEG or WebM attachments. The media store expires after 14 days.
+Email copies and Pi sessions have independent retention.
+
+Containers run for at most three minutes per start. Each mailbox reserves up to
+200 starts in 32 days and each message gets six attempts. Failed attempts count.
+[Container charges](https://developers.cloudflare.com/containers/platform/pricing/) are separate from Browser Run.
+
+## Browser Run budget
 
 Poppy reserves three minutes per browser launch, including failures and retries.
 The Iramako Durable Object admits 1,100 launches in any rolling 32 days.
@@ -131,7 +158,7 @@ and `REPOSITORY` as Worker secrets. Route only the exact mailbox. Deploy with
 
 Each Worker owns its queue and task storage. The private `Drafting` binding on
 `adiunkt` runs a fresh request without tools or conversation history. Test generation
-from the deployed Worker. A successful OAuth refresh only checks login.
+from the deployed Worker before routing mail.
 
 These mailboxes answer questions and propose source changes on branches off `main`.
-Review CI and merge on GitHub. They have no browser, publication or email approval flow.
+Review CI and merge on GitHub. Each mailbox can enable local inspection independently.

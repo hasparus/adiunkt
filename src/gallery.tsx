@@ -8,9 +8,9 @@ type Shot = { src: string; label: string };
 
 function Gallery({ shots }: { shots: Shot[] }) {
   return (
-    <Lightbox.Root itemIds={shots.map((shot) => shot.label)}>
+    <Lightbox.Root itemIds={shots.map((shot) => shot.src)}>
       {shots.map(({ src, label }) => (
-        <Lightbox.Trigger key={label} itemId={label} aria-label={"Powiększ: " + label}>
+        <Lightbox.Trigger key={src} itemId={src} aria-label={"Powiększ: " + label}>
           <small>{label}</small>
           <img src={src} alt={label} />
         </Lightbox.Trigger>
@@ -19,8 +19,8 @@ function Gallery({ shots }: { shots: Shot[] }) {
         <Lightbox.Content className="viewer" aria-label="Porównanie zmian">
           <Lightbox.Slides className="slides">
             {shots.map(({ src, label }, index) => (
-              <Lightbox.Slide className="slide" key={label}>
-                <Lightbox.Item itemId={label} index={index} caption={label}>
+              <Lightbox.Slide className="slide" key={src}>
+                <Lightbox.Item itemId={src} index={index} caption={label}>
                   <Lightbox.Zoom>
                     <img src={src} alt={label} />
                   </Lightbox.Zoom>
@@ -95,15 +95,17 @@ function GlassActions({ actions }: { actions: Element[] }) {
 }
 
 const figure = document.querySelector("figure");
-if (figure) {
-  const shots = Array.from(figure.querySelectorAll("img"), (img) => ({
+if (document.querySelector("footer .action")) {
+  const shots = Array.from(figure?.querySelectorAll("img") ?? [], (img) => ({
     src: img.src,
     label: img.closest("a")?.textContent.trim() || img.alt,
   }));
   const actions = [...document.querySelectorAll("footer .action")];
-  createRoot(figure).render(
+  const root = figure ?? document.createElement("div");
+  if (!figure) document.body.append(root);
+  createRoot(root).render(
     <StrictMode>
-      <Gallery shots={shots} />
+      {shots.length > 0 && <Gallery shots={shots} />}
       <GlassActions actions={actions} />
     </StrictMode>,
   );

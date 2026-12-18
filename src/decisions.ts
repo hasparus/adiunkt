@@ -20,7 +20,7 @@ export type Prompt =
       base: string;
       paths: string[];
     };
-export type Interpret = (prompt: Prompt) => Promise<object>;
+export type Interpret = (prompt: Prompt, scope?: string) => Promise<object>;
 export async function interpretReply(
   subject: string,
   text: string,

@@ -186,3 +186,22 @@ test("green checks cannot publish drafts or conflicted pull requests", async (t)
   mergeable = true;
   assert.equal((await git.review("abc", 1, head)).ready, true);
 });
+
+test("sandbox reviews require successful checks and no deployment URL", async (t) => {
+  const client = github("hasparus/iramako", async () => "test", "poppy", false);
+  let conclusion: string | null = null;
+  t.mock.method(globalThis, "fetch", (url: string) => {
+    if (url.endsWith("/pulls/1")) return Response.json(pr);
+    if (url.includes("/check-runs"))
+      return Response.json({ total_count: 1, check_runs: [{ conclusion }] });
+    if (url.endsWith("/status")) return Response.json({ state: "pending", statuses: [] });
+    return assert.fail("Unexpected request " + url);
+  });
+  assert.equal((await client.review("abc", 1, head)).ready, false);
+  conclusion = "failure";
+  assert.equal((await client.review("abc", 1, head)).failed, true);
+  conclusion = "success";
+  const checks = await client.review("abc", 1, head);
+  assert.equal(checks.ready, true);
+  assert.equal(checks.preview, null);
+});

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { reserveBrowser, withBrowser } from "../src/browser-budget.ts";
+import { reserveBrowser, reserveContainer, withBrowser } from "../src/browser-budget.ts";
 
 test("the 55-hour budget survives restarts, retries and calendar boundaries", () => {
   const data = new Map<string, number[]>();
@@ -79,4 +79,13 @@ test("a late launch is closed without inspecting the site", async (t) => {
   });
   assert.ok(closed);
   assert.equal(inspected, false);
+});
+
+test("a mailbox shares container reservations across tasks for 32 days", () => {
+  const data = new Map<string, number[]>();
+  const ledger = { get: data.get.bind(data), put: data.set.bind(data) };
+  for (let i = 0; i < 200; i++) assert.ok(reserveContainer(ledger, i));
+  assert.equal(reserveContainer({ ...ledger }, 32 * 86_400_000 - 1), false);
+  assert.ok(reserveContainer(ledger, 32 * 86_400_000));
+  assert.ok(reserveBrowser(ledger, 1000));
 });

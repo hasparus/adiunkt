@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-const key = "browser:reservations";
 const windowMs = 32 * 86_400_000;
 const hourlyCents = 9;
 const budgetCents = 500;
@@ -14,10 +13,18 @@ type Ledger = {
 };
 
 export function reserveBrowser(ledger: Ledger, now = Date.now()) {
+  return reserve(ledger, "browser:reservations", maxStarts, now);
+}
+
+export function reserveContainer(ledger: Ledger, now = Date.now()) {
+  return reserve(ledger, "container:reservations", 200, now);
+}
+
+function reserve(ledger: Ledger, key: string, limit: number, now: number) {
   const stored = ledger.get(key);
   const recent =
     stored === undefined ? [] : timestamps.parse(stored).filter((time) => time > now - windowMs);
-  if (recent.length >= maxStarts) return false;
+  if (recent.length >= limit) return false;
   recent.push(now);
   ledger.put(key, recent);
   return true;

@@ -1,10 +1,10 @@
-import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { z } from "zod";
 
 import config from "../cloudflare.config.ts";
 import { github } from "../src/github.ts";
+import { inference } from "../src/model.ts";
 import { receive, applyChange, canPublish, allowedPath, answer } from "../src/poppy.ts";
 import { renderReview } from "../src/review.ts";
 
@@ -128,14 +128,14 @@ test("GitHub merge call pins the approved head and targets Iramako only", async 
   await agent.publish("abc", 1, head);
   assert.ok(urls.at(-1)?.endsWith("/pulls/1/merge"));
 });
-test("configured model exists in subscription provider", () => {
+test("configured model uses the Responses API", () => {
   const { worker } = config({ mode: undefined, isPreview: false });
   assert.ok("env" in worker && "MODEL" in worker.env);
-  const { MODEL } = worker.env;
-  assert.ok(
-    openaiCodexProvider()
-      .getModels()
-      .some((m) => m.id === MODEL.value),
+  const { MODEL, BILLING } = worker.env;
+  const { model } = inference({ MODEL: MODEL.value, BILLING: BILLING.value, LIVE: "no" });
+  assert.equal(
+    model.api,
+    BILLING.value === "anthropic" ? "anthropic-messages" : "openai-responses",
   );
 });
 test("each Worker gets its own GitHub entrypoint and job queue", () => {

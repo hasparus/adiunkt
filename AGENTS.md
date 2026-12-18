@@ -5,6 +5,8 @@ Use Nub and strict TypeScript. Run `nub run check` before pushing.
 Effect UI renders the report and forms. React enhances the gallery and action buttons.
 Keep decisions usable without JavaScript. Check the mobile and desktop renderers over white and over photos.
 
+Use Playwriter for interactive browser checks in an isolated profile. Agent Browser is also fine.
+
 ## Skills
 
 Read the relevant `SKILL.md` under [.agents/skills](.agents/skills).

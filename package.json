@@ -10,13 +10,12 @@
     "check": "nub run typecheck && nub run lint && nub run doctor && nub run format:check && nub run test && nub run build",
     "build": "cf build --mode github && cf build --mode muminek && cf build --mode mussel && cf build",
     "dev": "cf dev",
-    "login": "node src/login.ts",
     "invite": "node src/invite.ts",
     "lint": "oxlint",
     "doctor": "react-doctor . --yes --no-score --no-supply-chain --verbose",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.gallery.json"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.gallery.json && tsc -p sandbox"
   },
   "dependencies": {
     "@cloudflare/puppeteer": "^2.0.1",
