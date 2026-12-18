@@ -30,6 +30,13 @@ interface Env extends PreviewEnv {
 }
 const allowed = (env: Env) => env.SENDERS.split(",").map((s) => s.trim().toLowerCase());
 
+async function serialize(response: Response) {
+  return {
+    status: response.status,
+    headers: Object.fromEntries(response.headers),
+    body: response.body === null ? null : await response.arrayBuffer(),
+  };
+}
 export class Task extends DurableObject<Env> {
   private readonly history = journal(this.ctx.storage.sql);
   private readonly tasks = board(
@@ -39,7 +46,7 @@ export class Task extends DurableObject<Env> {
     this.history.record,
   );
   async sessions(url: string) {
-    return this.history.read(this.env.AGENT_NAME, new URL(url));
+    return serialize(this.history.read(this.env.AGENT_NAME, new URL(url)));
   }
   async record(id: string, entry: Entry) {
     this.history.record(id, entry);
@@ -51,7 +58,7 @@ export class Task extends DurableObject<Env> {
     return this.tasks.avatar(value);
   }
   async page(req: Request, admin = false) {
-    return this.tasks.page(req, undefined, admin);
+    return serialize(await this.tasks.page(req, undefined, admin));
   }
   async update(id: string, stage: Stage, pr?: number, run?: { ms: number; usage: Usage }) {
     this.tasks.update(id, stage, pr, run);
@@ -188,10 +195,12 @@ export class BoardService extends WorkerEntrypoint<Env> {
     return this.env.Tasks.getByName("board").avatar(value);
   }
   async page(req: Request, admin = false) {
-    return this.env.Tasks.getByName("board").page(req, admin);
+    const { body, ...init } = await this.env.Tasks.getByName("board").page(req, admin);
+    return new Response(body, init);
   }
   async sessions(url: string) {
-    return this.env.Tasks.getByName("board").sessions(url);
+    const { body, ...init } = await this.env.Tasks.getByName("board").sessions(url);
+    return new Response(body, init);
   }
 }
 const handler = {

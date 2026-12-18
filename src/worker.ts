@@ -393,6 +393,11 @@ export class Poppy extends DurableObject<Env> {
     await this.ctx.storage.put(key, false);
     return true;
   }
+  async isAdministrator(cookie: string) {
+    if (!this.admin) return false;
+    const login = auth(this.ctx.storage, this.env, allowed(this.env));
+    return (await login.user(new Request(this.env.ORIGIN, { headers: { cookie } }))) === this.admin;
+  }
   async web(req: Request) {
     const renderReview = async (state: Parameters<typeof renderPage>[0]) =>
       renderPage(state, this.tasks.avatar() + " " + (this.env.AGENT_NAME || "adiunkt"));
@@ -430,8 +435,6 @@ export class Poppy extends DurableObject<Env> {
       else return deny();
       return new Response(null, { status: 204 });
     }
-    if (url.pathname === "/tasks/muminek") return env.MUMINEK.page(req, admin);
-    if (url.pathname === "/tasks/mussel") return env.MUSSEL.page(req, admin);
     if (url.pathname === "/tasks/poppy") return this.tasks.page(req, user ?? undefined, admin);
     if (!["/", "/before", "/after", "/media"].includes(url.pathname)) return deny();
     if (!user) return req.method === "GET" ? loginPage(false, env.AGENT_NAME) : deny();
@@ -575,7 +578,22 @@ const handler = {
       )
         return deny();
     }
-    return env.Poppy.getByName("iramako").web(req);
+    const path = new URL(req.url).pathname;
+    const poppy = env.Poppy.getByName("iramako");
+    if (path === "/tasks/muminek" || path === "/tasks/mussel") {
+      const secondary = path === "/tasks/muminek" ? env.MUMINEK : env.MUSSEL;
+      const cookies = req.headers.get("Cookie")?.split(/;\s*/) ?? [];
+      const login = cookies.find((cookie) => cookie.startsWith("__Host-poppy="));
+      const admin = Boolean(login && req.method === "GET" && (await poppy.isAdministrator(login)));
+      const headers = new Headers(req.headers);
+      headers.set(
+        "Cookie",
+        cookies.find((cookie) => cookie.startsWith("__Host-board-" + path.slice(7) + "=")) ?? "",
+      );
+      const response = await secondary.page(new Request(req, { headers }), admin);
+      return new Response(response.body === null ? null : await response.arrayBuffer(), response);
+    }
+    return poppy.web(req);
   },
 } satisfies ExportedHandler<Env, Message>;
 
