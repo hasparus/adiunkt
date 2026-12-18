@@ -128,14 +128,18 @@ test("GitHub merge call pins the approved head and targets Iramako only", async 
   await agent.publish("abc", 1, head);
   assert.ok(urls.at(-1)?.endsWith("/pulls/1/merge"));
 });
-test("configured model uses the Responses API", () => {
+test("configured model uses the selected provider API", () => {
   const { worker } = config({ mode: undefined, isPreview: false });
   assert.ok("env" in worker && "MODEL" in worker.env);
   const { MODEL, BILLING } = worker.env;
   const { model } = inference({ MODEL: MODEL.value, BILLING: BILLING.value, LIVE: "no" });
   assert.equal(
     model.api,
-    BILLING.value === "anthropic" ? "anthropic-messages" : "openai-responses",
+    BILLING.value === "deepseek"
+      ? "openai-completions"
+      : BILLING.value === "anthropic"
+        ? "anthropic-messages"
+        : "openai-responses",
   );
 });
 test("each Worker gets its own GitHub entrypoint and job queue", () => {

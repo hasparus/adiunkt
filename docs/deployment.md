@@ -43,12 +43,12 @@ Enable Browser Run, Email Routing and outbound Email Service.
 Export variables before deploying Poppy.
 Leave `ADIUNKT_LIVE` unset during initial setup.
 
-| Variable          | Value                                                    |
-| ----------------- | -------------------------------------------------------- |
-| `ORIGIN`          | Permanent HTTPS origin without a trailing slash          |
-| `INBOX`           | Lowercase sender mailbox, up to 15 characters before `@` |
-| `ADIUNKT_BILLING` | `openai` or `anthropic`. Unset disables inference.       |
-| `AGENT_NAME`      | Display name on the review page. Defaults to `adiunkt`.  |
+| Variable          | Value                                                          |
+| ----------------- | -------------------------------------------------------------- |
+| `ORIGIN`          | Permanent HTTPS origin without a trailing slash                |
+| `INBOX`           | Lowercase sender mailbox, up to 15 characters before `@`       |
+| `ADIUNKT_BILLING` | `deepseek`, `openai` or `anthropic`. Unset disables inference. |
+| `AGENT_NAME`      | Display name on the review page. Defaults to `adiunkt`.        |
 
 ```sh
 nubx cf auth login
@@ -63,7 +63,14 @@ nubx cf workers secrets update ADMIN_EMAIL --worker adiunkt
 `SENDERS` is a comma-separated list of lowercase email addresses.
 Store one project API key on `adiunkt` with `nubx cf workers secrets update OPENAI_API_KEY --worker adiunkt`
 or `nubx cf workers secrets update ANTHROPIC_API_KEY --worker adiunkt`. Set `ADIUNKT_BILLING` to match.
-The Worker uses OpenAI Responses or Anthropic Messages. There is no provider fallback.
+For DeepSeek, use `nubx cf workers secrets update DEEPSEEK_API_KEY --worker adiunkt`
+and `ADIUNKT_BILLING=deepseek`. There is no provider fallback.
+
+All mailboxes share a $5 UTC calendar-month limit for DeepSeek Flash in Poppy's Durable Object.
+Each turn reserves a full context and 16,384 output tokens at peak prices before dispatch.
+Reported usage releases the unused amount. Failed or unmetered calls retain the reservation.
+Check [rates](https://api-docs.deepseek.com/quick_start/pricing) before enabling or updating Flash.
+This limit excludes taxes and use outside Adiunkt.
 Keep personal subscriptions and OAuth sessions out of Worker storage.
 
 For prepaid Claude usage, choose a separate Console organization with auto-reload off.

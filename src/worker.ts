@@ -39,6 +39,7 @@ interface Env extends PreviewEnv {
   LIVE: string;
   MODEL: string;
   BILLING: string;
+  DEEPSEEK_API_KEY?: string;
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
   GITHUB: Service<PoppyGitHub>;
@@ -54,7 +55,7 @@ export class Poppy extends DurableObject<Env> {
     this.env.GITHUB.issueToken(this.env.REPOSITORY),
   );
   private readonly git = github(this.env.REPOSITORY, this.token, "poppy", !this.env.WEB);
-  private readonly provider = inference(this.env);
+  private readonly provider = inference(this.env, this.ctx.storage.kv);
   async draft(input: string, image?: string) {
     if (!enabled(this.env)) throw new Error("Inference disabled");
     const { models, model } = this.provider;

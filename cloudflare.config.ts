@@ -24,7 +24,7 @@ export default defineConfig(({ mode }) => {
       ? "MuminekGitHub"
       : "MusselGitHub";
   const billing = process.env.ADIUNKT_BILLING;
-  if (billing && billing !== "openai" && billing !== "anthropic")
+  if (billing && billing !== "openai" && billing !== "anthropic" && billing !== "deepseek")
     throw new Error("Unknown API provider");
   const web = process.env.ADIUNKT_WEB;
   const container = defineContainer({
@@ -83,7 +83,13 @@ export default defineConfig(({ mode }) => {
         ...(AGENT_NAME && { AGENT_NAME: bindings.text(AGENT_NAME) }),
         REPOSITORY: bindings.text("hasparus/iramako"),
         BILLING: bindings.text(billing || "off"),
-        MODEL: bindings.text(billing === "anthropic" ? "claude-sonnet-5-5" : "gpt-5.6-sol"),
+        MODEL: bindings.text(
+          billing === "deepseek"
+            ? "deepseek-flash"
+            : billing === "anthropic"
+              ? "claude-sonnet-5-5"
+              : "gpt-5.6-sol",
+        ),
         SHOTS: bindings.r2({ name: "adiunkt-previews" }),
         Poppy: bindings.durableObject({ worker: name, exportName: "Poppy" }),
         BROWSER: bindings.browser({}),

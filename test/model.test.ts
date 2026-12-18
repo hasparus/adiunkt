@@ -61,3 +61,73 @@ for (const [settings, url, header, value] of [
     assert.doesNotMatch(body, /fake-key|other-key/);
   });
 }
+
+const flash = {
+  LIVE: "yes",
+  BILLING: "deepseek",
+  MODEL: "deepseek-flash",
+  DEEPSEEK_API_KEY: "fake-key",
+};
+const input = {
+  messages: [
+    {
+      role: "user" as const,
+      timestamp: 1,
+      content: [{ type: "image" as const, mimeType: "image/jpeg", data: "/9j/" }],
+    },
+  ],
+};
+
+test("Flash charges peak rates for images and reasoning across concurrent calls", async (t) => {
+  const ledger = new Map<string, number>();
+  const { models, model } = inference(flash, {
+    get: ledger.get.bind(ledger),
+    put: (key, value) => {
+      ledger.set(key, value);
+    },
+  });
+  assert.equal(enabled({ ...flash, DEEPSEEK_API_KEY: "" }), false);
+  const requests: Request[] = [];
+  t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    requests.push(new Request(url, init));
+    const chunk = {
+      choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 100, completion_tokens: 10, prompt_cache_hit_tokens: 80 },
+    };
+    return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+  const results = await Promise.all([
+    models.completeSimple(model, input),
+    models.completeSimple(model, input),
+  ]);
+  assert.equal(results[0].stopReason, "stop", results[0].errorMessage);
+  assert.deepEqual([...ledger.values()], [36_960]);
+  const request = requests[0];
+  assert.ok(request);
+  assert.equal(request.url, "https://api.deepseek.com/chat/completions");
+  assert.equal(request.headers.get("authorization"), "Bearer fake-key");
+  const body = await request.text();
+  assert.match(body, /image\/jpeg/);
+  assert.match(body, /"thinking":\s*\{\s*"type":\s*"enabled"/);
+  assert.match(body, /"max_tokens":\s*16384/);
+});
+
+test("incomplete Flash calls keep their reservations and cannot exhaust the prepaid balance", async (t) => {
+  const ledger = new Map<string, number>();
+  const { models, model } = inference(flash, {
+    get: ledger.get.bind(ledger),
+    put: (key, value) => {
+      ledger.set(key, value);
+    },
+  });
+  const transport = t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("", { status: 500 }),
+  );
+  await Promise.all(Array.from({ length: 18 }, async () => models.completeSimple(model, input)));
+  assert.equal(transport.mock.callCount(), 14);
+  assert.deepEqual([...ledger.values()], [14 * (1_048_576 * 300 + 16_384 * 1200)]);
+});
