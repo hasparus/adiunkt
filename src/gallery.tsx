@@ -4,6 +4,8 @@ import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { LiquidGlass } from "simple-liquid-glass";
 
+import { mountBoard } from "../client/board.ts";
+
 type Shot = { src: string; label: string };
 
 function Gallery({ shots }: { shots: Shot[] }) {
@@ -110,3 +112,4 @@ if (document.querySelector("footer .action")) {
     </StrictMode>,
   );
 }
+if (document.querySelector(".grid") && !location.hash) mountBoard();

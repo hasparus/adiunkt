@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { meter, usage } from "../src/meter.ts";
 import { enabled, inference } from "../src/model.ts";
 
 const env = { LIVE: "yes", BILLING: "openai", MODEL: "gpt-5.6-sol", OPENAI_API_KEY: "fake-key" };
@@ -98,10 +99,18 @@ test("Flash charges peak rates for images and reasoning across concurrent calls"
       headers: { "content-type": "text/event-stream" },
     });
   });
-  const results = await Promise.all([
-    models.completeSimple(model, input),
-    models.completeSimple(model, input),
-  ]);
+  const costs = usage();
+  const results = await meter.run(costs, async () =>
+    Promise.all([models.completeSimple(model, input), models.completeSimple(model, input)]),
+  );
+  assert.deepEqual(costs, {
+    calls: 2,
+    nano: 36960,
+    input: 40,
+    cached: 160,
+    output: 20,
+    missing: 0,
+  });
   assert.equal(results[0].stopReason, "stop", results[0].errorMessage);
   assert.deepEqual([...ledger.values()], [36_960]);
   const request = requests[0];

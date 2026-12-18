@@ -142,10 +142,13 @@ test("multiple sessions, revocation and expiry are checked on each request", asy
 });
 test("review header identifies the configured agent and escapes its name", async () => {
   const state = { signedIn: true } as const;
-  assert.match(await (await renderReview(state)).text(), /<header>adiunkt<form/);
+  assert.match(
+    await (await renderReview(state)).text(),
+    /<header><a href="\/tasks\/poppy">adiunkt<\/a><form/,
+  );
   assert.match(
     await (await renderReview(state, "Adiunkt & Co")).text(),
-    /<header>Adiunkt &amp; Co<form/,
+    /<header><a href="\/tasks\/poppy">Adiunkt &amp; Co<\/a><form/,
   );
 });
 

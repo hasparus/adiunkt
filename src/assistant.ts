@@ -1,14 +1,18 @@
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { z } from "zod";
 
 import type { MuminekGitHub, MusselGitHub } from "./github-service.ts";
 import type { Drafting } from "./worker.ts";
 
+import { board, event, type Stage } from "./board.ts";
 import { previewTool, type PreviewEnv } from "./dev-server.ts";
 import { plan, type Proposal } from "./draft.ts";
 import { github, installationToken } from "./github.ts";
+import { journal, type Entry } from "./journal.ts";
 import { attachment, attachments, mediaFor, type Media } from "./media.ts";
+import { addUsage, usage, type Usage } from "./meter.ts";
 import { receive, type Job } from "./poppy.ts";
+import { drafting } from "./prompts.ts";
 export { DevServer } from "./dev-server.ts";
 
 interface Env extends PreviewEnv {
@@ -18,6 +22,7 @@ interface Env extends PreviewEnv {
   INBOX: string;
   SENDERS: string;
   LIVE: string;
+  ORIGIN: string;
   AGENT_NAME: "muminek" | "mussel";
   GITHUB: Service<MuminekGitHub> | Service<MusselGitHub>;
   AI: Service<Drafting>;
@@ -25,8 +30,30 @@ interface Env extends PreviewEnv {
 const allowed = (env: Env) => env.SENDERS.split(",").map((s) => s.trim().toLowerCase());
 
 export class Task extends DurableObject<Env> {
+  private readonly history = journal(this.ctx.storage.sql);
+  private readonly tasks = board(
+    this.env.AGENT_NAME,
+    this.ctx.storage.kv,
+    this.env,
+    this.history.record,
+  );
+  async sessions(url: string) {
+    return this.history.read(this.env.AGENT_NAME, new URL(url));
+  }
+  async record(id: string, entry: Entry) {
+    this.history.record(id, entry);
+  }
+  async accept(job: Job) {
+    await this.tasks.accept(job);
+  }
+  async page(req: Request) {
+    return this.tasks.page(req);
+  }
+  async update(id: string, stage: Stage, pr?: number, run?: { ms: number; usage: Usage }) {
+    this.tasks.update(id, stage, pr, run);
+  }
   private busy = false;
-  private async prepare(job: Job) {
+  private async prepare(job: Job, costs: Usage) {
     if (!job.text) return "Wyślij proszę wiadomość bez załączników, do 12 000 znaków.";
     const token = installationToken(async () => this.env.GITHUB.issueToken(this.env.REPOSITORY));
     const git = github(this.env.REPOSITORY, token, this.env.AGENT_NAME);
@@ -35,7 +62,22 @@ export class Task extends DurableObject<Env> {
       proposal = await plan(
         job,
         git,
-        async (input, image) => this.env.AI.complete(input, image),
+        async (input, image) => {
+          const start = Date.now();
+          const result = await this.env.AI.measured(input, image);
+          await this.env.Tasks.getByName("board").record(job.id, {
+            kind: "turn",
+            system: drafting,
+            model: result.model,
+            input,
+            images: image ? 1 : 0,
+            answer: result.text,
+            ms: Date.now() - start,
+            usage: result.costs,
+          });
+          addUsage(costs, result.costs);
+          return result.text;
+        },
         this.env.WEB ? previewTool(this.env, job.id, git, token) : undefined,
       );
       const { changes, attachments } = proposal.result;
@@ -52,6 +94,7 @@ export class Task extends DurableObject<Env> {
     if (result.changes.length === 0) return { text: result.message, media };
     await this.ctx.storage.put("plan", proposal);
     const pr = await git.propose(job.id, base, tree, result.changes);
+    await this.ctx.storage.put("pr", pr.number);
     return {
       media,
       text:
@@ -65,15 +108,25 @@ export class Task extends DurableObject<Env> {
   async run(job: Job, attempt: number) {
     if (this.env.LIVE !== "yes" || job.token || !allowed(this.env).includes(job.sender)) return;
     if (this.busy) throw new Error("Already running");
+    if (this.ctx.storage.kv.get("reply") === false) return;
+    const tracker = this.env.Tasks.getByName("board");
+    const start = Date.now();
+    const costs = usage();
+    let stage: Stage = attempt >= 6 ? "failed" : "working";
     this.busy = true;
     try {
       const { storage } = this.ctx;
+      await tracker.update(job.id, "working");
       let reply = await storage.get<string | { text: string; media: Media } | false>("reply");
       if (reply === false) return;
       if (!reply) {
         try {
-          reply = await this.prepare(job);
+          reply = await this.prepare(job, costs);
         } catch (error) {
+          await tracker.record(job.id, {
+            kind: "error",
+            category: error instanceof Error ? error.name : "unknown",
+          });
           if (String(error).includes("GitHub App 404")) {
             reply =
               "Brak dostępu do repozytorium. Poproś właściciela o dodanie go do aplikacji Adiunkt na GitHubie i wyślij wiadomość ponownie.";
@@ -85,6 +138,7 @@ export class Task extends DurableObject<Env> {
             reply =
               "Nie udało się dokończyć zadania. Sprawdź otwarte propozycje na GitHubie przed ponowną próbą.";
         }
+        if (typeof reply === "string") await storage.put("failed", true);
         await storage.put("reply", reply);
         await storage.delete("plan");
       }
@@ -112,13 +166,27 @@ export class Task extends DurableObject<Env> {
         text: mail.text + "\n\n" + this.env.AGENT_NAME,
         headers: { "Auto-Submitted": "auto-replied" },
       });
+      stage = storage.kv.get("failed") ? "failed" : storage.kv.get("pr") ? "pr" : "done";
       await storage.put("reply", false);
+      await tracker.record(job.id, { kind: "sent", text: mail.text });
     } finally {
       this.busy = false;
+      await tracker.update(job.id, stage, this.ctx.storage.kv.get<number>("pr"), {
+        ms: Date.now() - start,
+        usage: costs,
+      });
     }
   }
 }
 
+export class BoardService extends WorkerEntrypoint<Env> {
+  async page(req: Request) {
+    return this.env.Tasks.getByName("board").page(req);
+  }
+  async sessions(url: string) {
+    return this.env.Tasks.getByName("board").sessions(url);
+  }
+}
 const handler = {
   async email(mail, env) {
     if (env.LIVE !== "yes" || mail.rawSize > 500_000 || mail.to.toLowerCase() !== env.INBOX) {
@@ -132,7 +200,11 @@ const handler = {
       env.INBOX,
       allowed(env),
     );
-    if (job) await env.JOBS.send(job);
+    if (job) await env.Tasks.getByName("board").accept(job);
+    else {
+      event(env.AGENT_NAME, "intake_rejected");
+      mail.setReject("Message did not pass sender or authentication checks");
+    }
   },
   async queue(batch, env) {
     if (env.LIVE !== "yes") throw new Error("Disabled");

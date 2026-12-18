@@ -169,3 +169,24 @@ from the deployed Worker before routing mail.
 
 These mailboxes answer questions and propose source changes on branches off `main`.
 Review CI and merge on GitHub. Each mailbox can enable local inspection independently.
+
+## Task history
+
+New threads receive a private link to `/tasks/{agent}`. Links expire after 30 days.
+Anyone with a link can see that sender’s board. Moving cards changes the layout until
+the next status change. Approval still requires a passkey or an authenticated email.
+
+Workers Logs records task prefixes, stage, attempts, elapsed milliseconds and cumulative
+DeepSeek usage. Match the first 16 characters of a task ID. Costs use peak rates in
+billionths of a US dollar. Missing usage makes the estimate incomplete.
+
+Sign in with the administrator passkey at `/` and download `/sessions/{agent}`
+for `poppy`, `muminek` or `mussel`. Filter with `?task=<id>`. Pass a non-null
+`next` as `after` to fetch the next page. Group by task and order by sequence.
+Use the final stage totals for comparisons. A PR handoff ends tracking on GitHub.
+
+Each agent keeps its own SQLite history without automatic expiry. It includes accepted
+message text, model inputs and responses, task events and sent answers. Exports can
+contain private source code and personal data. Keep them private and obtain permission
+before sharing or training. Images are counted, not embedded. Operational traces
+expire separately.

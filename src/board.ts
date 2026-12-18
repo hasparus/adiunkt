@@ -1,0 +1,218 @@
+import type { Entry } from "./journal.ts";
+import type { Job } from "./poppy.ts";
+import type { Review } from "./verification.ts";
+
+import { digest, random } from "./auth.ts";
+import { boardPage } from "./board-page.ts";
+import { addUsage, usage, type Usage } from "./meter.ts";
+
+export type Agent = "poppy" | "muminek" | "mussel";
+export type Stage = Review["stage"] | "queued" | "working" | "done" | "failed" | "pr";
+export type Card = {
+  id: string;
+  subject: string;
+  created: number;
+  updated: number;
+  stage: Stage;
+  pr?: number;
+  elapsed: number;
+  usage: Usage;
+  attempts: number;
+  lane?: number;
+  rank?: number;
+};
+type RecordCard = Card & { sender: string };
+type Access = { sender: string; expires: number };
+type Env = {
+  INBOX: string;
+  ORIGIN: string;
+  REPOSITORY: string;
+  SENDERS: string;
+  EMAIL: { send: (message: EmailMessageBuilder) => Promise<EmailSendResult> | Promise<void> };
+  JOBS: { send: (job: Job) => Promise<QueueSendResponse> | Promise<void> };
+};
+const deny = () => new Response(null, { status: 403 });
+const lifetime = 30 * 86_400;
+export function event(
+  agent: string,
+  status: string,
+  id?: string,
+  details?: Usage & { attempt: number; elapsedMs: number; pr: number | undefined },
+) {
+  console.info({ agent, status, task: id?.slice(0, 16), ...details });
+}
+export function board(
+  agent: Agent,
+  kv: SyncKvStorage,
+  env: Env,
+  record: (id: string, entry: Entry) => void,
+) {
+  const path = "/tasks/" + agent;
+  const cookie = "__Host-board-" + agent;
+  const get = (id: string) => kv.get<RecordCard>("board:" + id);
+  const save = (task: RecordCard) => {
+    task.updated = Date.now();
+    kv.put("board:" + task.id, task);
+    record(task.id, {
+      kind: "stage",
+      stage: task.stage,
+      elapsed: task.elapsed,
+      pr: task.pr,
+      attempts: task.attempts,
+      usage: task.usage,
+    });
+    event(agent, task.stage, task.id, {
+      attempt: task.attempts,
+      elapsedMs: task.elapsed,
+      ...task.usage,
+      pr: task.pr,
+    });
+  };
+  async function accept(job: Job) {
+    if (job.token) {
+      await env.JOBS.send(job);
+      return;
+    }
+    if (get(job.id)) return;
+    const now = Date.now();
+    record(job.id, { kind: "received", subject: job.subject, text: job.text, message: job.id });
+    save({
+      id: job.id,
+      sender: job.sender,
+      subject: job.subject,
+      stage: "queued",
+      created: now,
+      updated: now,
+      elapsed: 0,
+      usage: usage(),
+      attempts: 0,
+    });
+    try {
+      await env.JOBS.send(job);
+    } catch (error) {
+      record(job.id, { kind: "error", category: "enqueue" });
+      kv.delete("board:" + job.id);
+      throw error;
+    }
+    if (job.threadReply) return;
+    const token = random();
+    kv.put("access:" + (await digest(token)), {
+      sender: job.sender,
+      expires: now + lifetime * 1000,
+    });
+    try {
+      const headers = {
+        "Auto-Submitted": "auto-replied",
+        ...(job.messageId && { "In-Reply-To": job.messageId, References: job.messageId }),
+      };
+      await env.EMAIL.send({
+        from: env.INBOX,
+        to: job.sender,
+        subject: "Re: " + (job.subject || "Zadanie").replaceAll(/[\r\n]/g, " ").slice(0, 150),
+        headers,
+        text:
+          "Mam Twoją wiadomość. Dam znać, kiedy skończę.\n\nTwoje zadania: " +
+          env.ORIGIN +
+          path +
+          "#" +
+          token +
+          "\n\n" +
+          agent,
+      });
+      record(job.id, { kind: "receipt", sent: true });
+      event(agent, "receipt_sent", job.id);
+    } catch {
+      record(job.id, { kind: "receipt", sent: false });
+      event(agent, "receipt_failed", job.id);
+    }
+  }
+  function update(id: string, stage: Stage, pr?: number, run?: { ms: number; usage: Usage }) {
+    const task = get(id);
+    if (!task) return;
+    if (stage !== task.stage) {
+      delete task.lane;
+      delete task.rank;
+    }
+    if (stage === "working" && !run) task.attempts++;
+    if (run) {
+      task.elapsed += run.ms;
+      addUsage(task.usage, run.usage);
+    }
+    if (pr) task.pr = pr;
+    task.stage = stage;
+    save(task);
+  }
+  async function page(req: Request, user?: string) {
+    const url = new URL(req.url);
+
+    if (url.origin !== env.ORIGIN || url.pathname !== path) return deny();
+    const move = req.method === "POST" && req.headers.get("X-Board") === "move";
+    const exchange = req.method === "POST" && !move;
+    if (
+      (exchange || move) &&
+      (req.headers.get("Origin") !== env.ORIGIN ||
+        (exchange && req.headers.get("Content-Length") !== "48"))
+    )
+      return deny();
+    if (!(exchange || move) && req.method !== "GET") return deny();
+    const key = exchange
+      ? await req.text()
+      : req.headers
+          .get("cookie")
+          ?.split(/;\s*/)
+          .find((x) => x.startsWith(cookie + "="))
+          ?.slice(cookie.length + 1);
+    const access =
+      key && /^[a-f0-9]{48}$/.test(key)
+        ? kv.get<Access>("access:" + (await digest(key)))
+        : undefined;
+    const viewer = access && access.expires > Date.now() ? access.sender : undefined;
+    const owner = exchange ? viewer : (user ?? viewer);
+    if (
+      !owner ||
+      !env.SENDERS.toLowerCase()
+        .split(",")
+        .map((s) => s.trim())
+        .includes(owner)
+    )
+      return exchange || move ? deny() : boardPage(agent, null, env.REPOSITORY);
+    if (move) {
+      const size = Number(req.headers.get("Content-Length"));
+      if (!Number.isInteger(size) || size < 1 || size > 16_384) return deny();
+      const raw = await req.text();
+      const [lane, ...ids] = raw.split(",");
+      if (
+        !lane ||
+        !/^\d$/.test(lane) ||
+        Number(lane) > 3 ||
+        ids.length === 0 ||
+        new Set(ids).size !== ids.length
+      )
+        return deny();
+      const list = [];
+      for (const id of ids) {
+        if (!/^[a-f0-9]{64}$/.test(id)) return deny();
+        const card = get(id);
+        if (!card || card.sender !== owner) return deny();
+        list.push(card);
+      }
+      for (const [rank, card] of list.entries())
+        kv.put("board:" + card.id, { ...card, lane: Number(lane), rank });
+      return new Response(null, { status: 204 });
+    }
+    if (exchange)
+      return new Response(null, {
+        status: 204,
+        headers: {
+          "Cache-Control": "no-store",
+          "Set-Cookie":
+            cookie + "=" + key + "; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=" + lifetime,
+        },
+      });
+    const cards = Array.from(kv.list<RecordCard>({ prefix: "board:" }), ([, card]) => card)
+      .filter((card) => card.sender === owner)
+      .sort((a, b) => (a.rank ?? -1) - (b.rank ?? -1) || b.updated - a.updated);
+    return boardPage(agent, cards, env.REPOSITORY);
+  }
+  return { accept, update, page };
+}

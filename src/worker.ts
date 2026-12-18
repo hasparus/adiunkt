@@ -5,17 +5,22 @@ import { arr, bool, int, nullable, obj, opt, str } from "@earendil-works/pi-sche
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 
 import type { Notice } from "./admin.ts";
+import type { BoardService } from "./assistant.ts";
 import type { PoppyGitHub } from "./github-service.ts";
 
 import { auth, loginPage } from "./auth.ts";
+import { board, event, type Stage } from "./board.ts";
 import { reserveBrowser } from "./browser-budget.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
 import { previewTool, type PreviewEnv } from "./dev-server.ts";
 import { github, installationToken } from "./github.ts";
+import { journal } from "./journal.ts";
 import { attachments, contentType, type Media } from "./media.ts";
+import { meter, usage, addUsage } from "./meter.ts";
 import { enabled, inference } from "./model.ts";
 import { answer, receive, type Job } from "./poppy.ts";
 import { inspection, tooling } from "./preview.ts";
@@ -30,6 +35,8 @@ type Message = Job | Notice;
 export { DevServer } from "./dev-server.ts";
 
 interface Env extends PreviewEnv {
+  MUMINEK: Service<BoardService>;
+  MUSSEL: Service<BoardService>;
   Poppy: DurableObjectNamespace<Poppy>;
   JOBS: Queue<Message>;
   EMAIL: SendEmail;
@@ -51,6 +58,17 @@ interface Env extends PreviewEnv {
 }
 const allowed = (env: Env) => env.SENDERS.split(",").map((s) => s.trim().toLowerCase());
 export class Poppy extends DurableObject<Env> {
+  private readonly history = journal(this.ctx.storage.sql);
+  private readonly current = new AsyncLocalStorage<string>();
+  private readonly tasks = board("poppy", this.ctx.storage.kv, this.env, this.history.record);
+  async accept(job: Job) {
+    await this.tasks.accept(job);
+  }
+  async measured(input: string, image?: string) {
+    const costs = usage();
+    const text = await meter.run(costs, async () => this.draft(input, image));
+    return { text, costs };
+  }
   private readonly token = installationToken(async () =>
     this.env.GITHUB.issueToken(this.env.REPOSITORY),
   );
@@ -103,6 +121,9 @@ export class Poppy extends DurableObject<Env> {
         execute: async ({ path }, { conversationId }) => {
           const base = await this.ctx.storage.get<string>("snapshot:" + conversationId);
           if (!base) throw new Error("No snapshot for this session");
+          const id = this.current.getStore();
+          if (id)
+            this.history.record(id, { kind: "read", session: String(conversationId), base, path });
           return {
             output: [{ type: "text", text: (await this.git.read(base, path)) ?? "Missing file" }],
           };
@@ -132,6 +153,14 @@ export class Poppy extends DurableObject<Env> {
           if (!base || !scope) throw new Error("Missing session");
           const run = previewTool(this.env, scope, this.git, this.token, true);
           const { jpeg, ...metrics } = await run(base, inspection.parse(input));
+          const id = this.current.getStore();
+          if (id)
+            this.history.record(id, {
+              kind: "inspect",
+              session: String(conversationId),
+              request: JSON.stringify(input),
+              metrics: JSON.stringify(metrics),
+            });
           return {
             output: [
               { type: "text", text: JSON.stringify(metrics) },
@@ -165,12 +194,36 @@ export class Poppy extends DurableObject<Env> {
     if (base)
       await this.ctx.storage.put({ [key]: base, ["scope:" + session.id]: scope ?? session.id });
     try {
-      const result = await session.prompt([
-        { type: "text", text: JSON.stringify(input) },
-        ...images.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
-      ]);
-      if (result.status !== "done" || !result.text) throw new Error("Incomplete response");
-      const output = z.looseObject({}).parse(JSON.parse(result.text));
+      const start = Date.now();
+      const costs = usage();
+      let response: string | null = null;
+      try {
+        const result = await meter.run(costs, async () =>
+          session.prompt([
+            { type: "text", text: JSON.stringify(input) },
+            ...images.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
+          ]),
+        );
+        response = result.text ?? null;
+        if (result.status !== "done" || !response) throw new Error("Incomplete response");
+      } finally {
+        const total = meter.getStore();
+        if (total) addUsage(total, costs);
+        const id = this.current.getStore();
+        if (id)
+          this.history.record(id, {
+            kind: "turn",
+            system: preamble,
+            session: session.id,
+            model: this.env.MODEL,
+            input: JSON.stringify(input),
+            images: images.length,
+            answer: response,
+            ms: Date.now() - start,
+            usage: costs,
+          });
+      }
+      const output = z.looseObject({}).parse(JSON.parse(response));
       if (base && scope && this.env.WEB) {
         const plan = answer.parse(output);
         if (plan.changes.length > 0 || plan.attachments?.length)
@@ -199,13 +252,15 @@ export class Poppy extends DurableObject<Env> {
       review: async (id) => this.ctx.storage.get("review:" + id),
       ticket: async (token) => this.ctx.storage.get("ticket:" + token),
       pending: async (id) => this.ctx.storage.get("pending:" + id),
-      save: async (r, job) =>
-        job
+      save: async (r, job) => {
+        this.tasks.update(r.id, r.stage, r.number);
+        return job
           ? this.ctx.storage.put({
               ["review:" + r.id]: r,
               ["pending:" + job]: { id: r.id, head: r.head },
             })
-          : this.ctx.storage.put("review:" + r.id, r),
+          : this.ctx.storage.put("review:" + r.id, r);
+      },
       issue: async (token, ticket) => this.ctx.storage.put("ticket:" + token, ticket),
     },
     origin: this.env.ORIGIN,
@@ -235,6 +290,12 @@ export class Poppy extends DurableObject<Env> {
     try {
       return await this.flow.handle(job);
     } catch (error) {
+      const id = this.current.getStore();
+      if (id)
+        this.history.record(id, {
+          kind: "error",
+          category: error instanceof Error ? error.name : "unknown",
+        });
       await this.ctx.storage.put(
         "failure:" + job.id,
         error instanceof Error ? error.name : "Unknown",
@@ -247,7 +308,46 @@ export class Poppy extends DurableObject<Env> {
     if (this.deliveries.has(job.id)) return false;
     this.deliveries.add(job.id);
     try {
-      return await this.deliver(job, attempt);
+      if ("notice" in job) {
+        const id = job.token
+          ? this.ctx.storage.kv.get<{ id: string }>("ticket:" + job.token)?.id
+          : job.id.split(":")[1];
+        return id
+          ? await this.current.run(id, async () => this.deliver(job, attempt))
+          : await this.deliver(job, attempt);
+      }
+      const id = job.token
+        ? this.ctx.storage.kv.get<{ id: string }>("ticket:" + job.token)?.id
+        : job.id;
+      if (!id) return await this.deliver(job, attempt);
+      if (
+        job.token &&
+        attempt === 1 &&
+        this.ctx.storage.kv.get<{ sender: string }>("ticket:" + job.token)?.sender === job.sender
+      )
+        this.history.record(id, {
+          kind: "received",
+          subject: job.subject,
+          text: job.text,
+          message: job.id,
+        });
+      const start = Date.now();
+      const costs = usage();
+      const stage = () => this.ctx.storage.kv.get<{ stage: Stage }>("review:" + id)?.stage;
+      if (!job.token && !stage()) this.tasks.update(id, "working");
+      let fallback: Stage = "failed";
+      try {
+        const sent = await this.current.run(id, async () =>
+          meter.run(costs, async () => this.deliver(job, attempt)),
+        );
+        fallback = sent ? (job.text && attempt < 17 ? "done" : "failed") : "working";
+        return sent;
+      } finally {
+        this.tasks.update(id, stage() ?? fallback, undefined, {
+          ms: Date.now() - start,
+          usage: costs,
+        });
+      }
     } finally {
       this.deliveries.delete(job.id);
     }
@@ -287,6 +387,8 @@ export class Poppy extends DurableObject<Env> {
       );
     if (token) mail.replyTo = replyAddress(this.env.INBOX, token);
     await this.env.EMAIL.send(mail);
+    const id = this.current.getStore();
+    if (id) this.history.record(id, { kind: "sent", text: response.text });
     await this.ctx.storage.put(key, false);
     return true;
   }
@@ -306,8 +408,17 @@ export class Poppy extends DurableObject<Env> {
       }
     }
     if (url.pathname === "/enroll") return loginPage(true, env.AGENT_NAME);
-    if (!["/", "/before", "/after", "/media"].includes(url.pathname)) return deny();
+    if (url.pathname.startsWith("/sessions/")) {
+      if (req.method !== "GET" || !this.admin || (await login.user(req)) !== this.admin)
+        return deny();
+      if (url.pathname === "/sessions/poppy") return this.history.read("poppy", url);
+      if (url.pathname === "/sessions/muminek") return env.MUMINEK.sessions(req.url);
+      if (url.pathname === "/sessions/mussel") return env.MUSSEL.sessions(req.url);
+      return deny();
+    }
+    if (!["/", "/before", "/after", "/media", "/tasks/poppy"].includes(url.pathname)) return deny();
     const user = await login.user(req);
+    if (url.pathname === "/tasks/poppy") return this.tasks.page(req, user ?? undefined);
     if (!user) return req.method === "GET" ? loginPage(false, env.AGENT_NAME) : deny();
     const id = url.searchParams.get("id") ?? "";
     if (!id && url.pathname === "/") return renderReview({ signedIn: true });
@@ -398,6 +509,12 @@ export class Poppy extends DurableObject<Env> {
   }
 }
 export class Drafting extends WorkerEntrypoint<Env> {
+  async measured(input: string, image?: string) {
+    if (!enabled(this.env) || input.length > 200_000 || (image?.length ?? 0) > 1_500_000)
+      throw new Error("Drafting unavailable");
+    const result = await this.env.Poppy.getByName("iramako").measured(input, image);
+    return { text: result.text, costs: { ...result.costs }, model: this.env.MODEL };
+  }
   async complete(input: string, image?: string) {
     if (!enabled(this.env) || input.length > 200_000 || (image?.length ?? 0) > 1_500_000)
       throw new Error("Drafting unavailable");
@@ -417,7 +534,11 @@ const handler = {
       env.INBOX,
       allowed(env),
     );
-    if (job) await env.JOBS.send(job);
+    if (job) await env.Poppy.getByName("iramako").accept(job);
+    else {
+      event("poppy", "intake_rejected");
+      mail.setReject("Message did not pass sender or authentication checks");
+    }
   },
   async queue(batch, env) {
     if (!enabled(env)) throw new Error("Disabled");
@@ -439,6 +560,9 @@ const handler = {
       )
         return deny();
     }
+    const path = new URL(req.url).pathname;
+    if (path === "/tasks/muminek") return env.MUMINEK.page(req);
+    if (path === "/tasks/mussel") return env.MUSSEL.page(req);
     return env.Poppy.getByName("iramako").web(req);
   },
 } satisfies ExportedHandler<Env, Message>;

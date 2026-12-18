@@ -8,6 +8,7 @@ import { Html, HtmlServer } from "effect/ui/html";
 
 import type { Attachment } from "./media.ts";
 
+import { icon } from "./icon.ts";
 import { markdown } from "./markdown.ts";
 
 type State =
@@ -29,19 +30,6 @@ type State =
   | { merged: true }
   | { error: true };
 
-function icon(selector: string, paths: typeof ViewIcon) {
-  const svg = encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
-      paths.map(([, attrs]) => '<path d="' + attrs.d + '"/>').join("") +
-      "</svg>",
-  );
-  return (
-    selector +
-    '::before{content:"";width:var(--size,23px);height:var(--size,23px);background:currentColor;mask:url("data:image/svg+xml,' +
-    svg +
-    '") center/contain no-repeat}'
-  );
-}
 const css = `
 *{box-sizing:border-box}
 html{
@@ -254,11 +242,11 @@ function view(h: Html.H<never>, state: State, agent: string) {
     .attr("action", "/logout")
     .attr("method", "post")
     .children(h.button.attr("title", "Wyloguj się").attr("aria-label", "Wyloguj się"));
-  const header = h.header(agent, logout);
+  const header = h.header(h.a.attr("href", "/tasks/poppy").children(agent), logout);
   if ("signedIn" in state)
     return h.main(
       header,
-      h.h1("Zalogowano"),
+      h.h1(h.a.attr("href", "/tasks/poppy").children("Twoje zadania")),
       h.p("Otwórz link z wiadomości, aby zobaczyć zmiany."),
     );
   if ("rejected" in state)

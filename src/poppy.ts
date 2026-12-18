@@ -5,6 +5,8 @@ import { digest } from "./auth.ts";
 import { incoming } from "./decisions.ts";
 import { attachment } from "./media.ts";
 export type Job = {
+  threadReply?: boolean;
+  messageId?: string;
   token?: string;
   id: string;
   sender: string;
@@ -76,6 +78,8 @@ export async function receive(
   const id = await digest(sender + " " + msg.messageId);
   const job: Job = {
     id,
+    messageId: msg.messageId,
+    threadReply: values("in-reply-to").length > 0 || values("references").length > 0,
     sender,
     subject: msg.subject?.slice(0, 300) ?? "",
     text:

@@ -1,6 +1,12 @@
 import { bindings, defineConfig, defineContainer, exports, triggers } from "cf/config";
 
 const common = {
+  observability: {
+    enabled: true,
+    redactQueryString: true,
+    logs: { enabled: true, invocationLogs: false },
+    traces: { enabled: true, headSamplingRate: 1 },
+  },
   compatibilityDate: "2026-04-01",
   compatibilityFlags: ["nodejs_compat"],
   workersDev: false,
@@ -60,6 +66,7 @@ export default defineConfig(({ mode }) => {
         triggers: [triggers.queue({ ...queue, maxRetries: 5, maxConcurrency: 1 })],
         env: {
           ...env,
+          ORIGIN: bindings.text(process.env.ORIGIN || "https://adiunkt.palestra.sh"),
           AGENT_NAME: bindings.text(mode),
           Tasks: bindings.durableObject({ worker: name, exportName: "Task" }),
           AI: bindings.worker({ worker: "adiunkt", exportName: "Drafting" }),
@@ -81,6 +88,8 @@ export default defineConfig(({ mode }) => {
         ...(INBOX && { INBOX: bindings.text(INBOX) }),
         ...(ORIGIN && { ORIGIN: bindings.text(ORIGIN) }),
         ...(AGENT_NAME && { AGENT_NAME: bindings.text(AGENT_NAME) }),
+        MUMINEK: bindings.worker({ worker: "adiunkt-muminek", exportName: "BoardService" }),
+        MUSSEL: bindings.worker({ worker: "adiunkt-mussel", exportName: "BoardService" }),
         REPOSITORY: bindings.text("hasparus/iramako"),
         BILLING: bindings.text(billing || "off"),
         MODEL: bindings.text(

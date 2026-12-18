@@ -1,5 +1,7 @@
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 
+import { meter } from "./meter.ts";
+
 type Ledger = {
   get: (key: string) => number | undefined;
   put: (key: string, value: number) => void;
@@ -29,6 +31,11 @@ export function budgetedFlash(ledger?: Ledger) {
     const total = spent(ledger, key) + reservation;
     if (total > monthlyNanoUsd) throw new Error("Monthly inference budget reached");
     ledger.put(key, total);
+    const trace = meter.getStore();
+    if (trace) {
+      trace.calls++;
+      trace.missing++;
+    }
     const output = stream(model, context, {
       ...options,
       maxTokens,
@@ -49,6 +56,13 @@ export function budgetedFlash(ledger?: Ledger) {
         )
           return;
         const cost = (input + cacheWrite) * 300 + cacheRead * 6 + generated * 1200;
+        if (trace) {
+          trace.input += input + cacheWrite;
+          trace.cached += cacheRead;
+          trace.output += generated;
+          trace.nano += cost;
+          trace.missing--;
+        }
         const current = spent(ledger, key);
         if (current >= reservation) ledger.put(key, current - reservation + cost);
       })

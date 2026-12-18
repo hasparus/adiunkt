@@ -6,6 +6,8 @@ import test from "node:test";
 import { chromium, devices } from "playwright-core";
 import { z } from "zod";
 
+import { boardPage } from "../src/board-page.ts";
+import { usage } from "../src/meter.ts";
 import { renderReview } from "../src/review.ts";
 
 const gallery = await readFile("dist/gallery/gallery.js");
@@ -186,3 +188,52 @@ for (const [device, strategy] of [
     assert.deepEqual(errors, []);
   });
 }
+
+test("the board moves cards by drag and keyboard and restores a refused move", async (t) => {
+  const browser = await chromium.launch(
+    executablePath ? { executablePath } : { channel: "chrome" },
+  );
+  t.after(async () => browser.close());
+  const page = await browser.newPage(devices["Desktop Chrome"]);
+  const id = "a".repeat(64);
+  const view = await boardPage(
+    "poppy",
+    [
+      {
+        id,
+        subject: "Ulotki",
+        stage: "working",
+        created: 1,
+        updated: 1,
+        attempts: 1,
+        usage: usage(),
+        elapsed: 30,
+      },
+    ],
+    "example/site",
+  );
+  const html = await view.text();
+  const moves: string[] = [];
+  await page.route("https://example.org/**", async (route) => {
+    const req = route.request();
+    if (req.url().endsWith("/gallery.js"))
+      return route.fulfill({ contentType: "text/javascript", body: gallery });
+    if (req.method() === "POST") {
+      moves.push(req.postData() ?? "");
+      return route.fulfill({ status: moves.length === 3 ? 403 : 204 });
+    }
+    return route.fulfill({ headers: Object.fromEntries(view.headers), body: html });
+  });
+  await page.goto("https://example.org/tasks/poppy");
+  await page.locator("article").dragTo(page.locator(".lane").first());
+  await page.getByText(/Zapisano układ/).waitFor();
+  await page.locator("select").selectOption("2");
+  await page.waitForFunction("!document.body.hasAttribute('data-saving')");
+  await page.locator("select").selectOption("3");
+  await page.getByText(/Nie udało się zapisać/).waitFor();
+  assert.equal(
+    await page.locator(".lane").nth(2).locator("article").getAttribute("data-state"),
+    "working",
+  );
+  assert.deepEqual(moves, ["0," + id, "2," + id, "3," + id]);
+});
