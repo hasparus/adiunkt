@@ -6,7 +6,7 @@ Log into the review page with a passkey or reply to ask for changes, approve or 
 
 ## Development
 
-[Node.js](https://nodejs.org/) 24 and [Nub](https://nubjs.com/docs/install) 0.11.4.
+[Node.js](https://nodejs.org/) 26 and [Nub](https://nubjs.com/docs/install) 0.11.4.
 
 ```sh
 nub install --frozen-lockfile
