@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { sessions, digest, random } from "./auth.ts";
-import { interpretReply, incoming, replyAddress, validTicket } from "./decisions.ts";
-import { receive } from "./poppy.ts";
-import { renderReview } from "./review.ts";
-import { captureUrl, passed, picture } from "./shots.ts";
+import { sessions, digest, random } from "../src/auth.ts";
+import { interpretReply, incoming, replyAddress, validTicket } from "../src/decisions.ts";
+import { receive } from "../src/poppy.ts";
+import { renderReview } from "../src/review.ts";
+import { captureUrl, passed, picture } from "../src/shots.ts";
 const sender = "irena@example.net",
   inbox = "poppy@example.org",
   token = random();

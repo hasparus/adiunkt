@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { capturePair, geometry, matchesCapture, picture, shotKey } from "./shots.ts";
+import { capturePair, geometry, matchesCapture, picture, shotKey } from "../src/shots.ts";
 
 test("only the two validated deployments reach Browser Rendering", async () => {
   const launches: RequestInit["body"][] = [];

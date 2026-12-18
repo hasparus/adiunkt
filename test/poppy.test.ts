@@ -4,9 +4,9 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { z } from "zod";
 
-import { github } from "./github.ts";
-import { receive, applyChange, canPublish, allowedPath, answer } from "./poppy.ts";
-import { renderReview } from "./review.ts";
+import { github } from "../src/github.ts";
+import { receive, applyChange, canPublish, allowedPath, answer } from "../src/poppy.ts";
+import { renderReview } from "../src/review.ts";
 
 const inbox = "poppy@example.org",
   sender = "irena@example.net";

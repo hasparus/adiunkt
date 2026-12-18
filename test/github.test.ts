@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { github } from "./github.ts";
+import { github } from "../src/github.ts";
 
 const git = github(async () => "test");
 const base = "a".repeat(40),

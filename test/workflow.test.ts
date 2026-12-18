@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 
-import type { Review } from "./verification.ts";
+import type { Review } from "../src/verification.ts";
 
-import { interpretReply, type Ticket } from "./decisions.ts";
-import { Workflow } from "./workflow.ts";
+import { interpretReply, type Ticket } from "../src/decisions.ts";
+import { Workflow } from "../src/workflow.ts";
 
 const reportMail = z.object({ token: z.string() });
 const job = { id: "first", sender: "irena@example.org", subject: "UNO", text: "Dodaj UNO" };

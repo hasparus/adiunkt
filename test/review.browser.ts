@@ -6,7 +6,7 @@ import test from "node:test";
 import { chromium, devices } from "playwright-core";
 import { z } from "zod";
 
-import { renderReview } from "../review.ts";
+import { renderReview } from "../src/review.ts";
 
 const gallery = await readFile("dist/gallery/gallery.js");
 const image = Uint8Array.from(

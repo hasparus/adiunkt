@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { reserveBrowser, withBrowser } from "./browser-budget.ts";
+import { reserveBrowser, withBrowser } from "../src/browser-budget.ts";
 
 test("the 55-hour budget survives restarts, retries and calendar boundaries", () => {
   const data = new Map<string, number[]>();

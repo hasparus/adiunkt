@@ -21,8 +21,8 @@ Bind each agent to its own entrypoint on `adiunkt-github`.
 Add a repository to both the GitHub installation and the corresponding Worker secret.
 Each token covers one repository. Keep token caches separate per repository.
 
-For another agent, add a trusted owner and repository in `repositories.ts` and a dedicated
-entrypoint in `github-service.ts`. Bind the new Worker only to that entrypoint. Keep its
+For another agent, add a trusted owner and repository in `src/repositories.ts` and a dedicated
+entrypoint in `src/github-service.ts`. Bind the new Worker only to that entrypoint. Keep its
 mailbox, sender list, storage and queue separate. Installing the app alone grants no agent access.
 
 Require checks on `main`, prohibit direct pushes and bypasses, and enable squash merges.

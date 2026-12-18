@@ -5,5 +5,5 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx"
   },
-  "include": ["gallery.tsx"]
+  "include": ["src/gallery.tsx"]
 }

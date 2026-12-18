@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { digest, loginPage, random, sessions } from "./auth.ts";
-import { receive } from "./poppy.ts";
+import { digest, loginPage, random, sessions } from "../src/auth.ts";
+import { receive } from "../src/poppy.ts";
 
 const sender = "irena@example.net";
 const inbox = "poppy@example.org";

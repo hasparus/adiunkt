@@ -3,9 +3,9 @@ import { generateKeyPairSync, verify } from "node:crypto";
 import test from "node:test";
 import { z } from "zod";
 
-import { issue } from "./github-app.ts";
-import { github, installationToken } from "./github.ts";
-import { iramako, selectedRepository } from "./repositories.ts";
+import { issue } from "../src/github-app.ts";
+import { github, installationToken } from "../src/github.ts";
+import { iramako, selectedRepository } from "../src/repositories.ts";
 
 const decode = (s: string) => atob(s.replaceAll("-", "+").replaceAll("_", "/"));
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
