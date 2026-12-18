@@ -5,7 +5,7 @@ import { z } from "zod";
 
 import { issue } from "./github-app.ts";
 import { github, installationToken } from "./github.ts";
-import { iramako } from "./repositories.ts";
+import { iramako, selectedRepository } from "./repositories.ts";
 
 const decode = (s: string) => atob(s.replaceAll("-", "+").replaceAll("_", "/"));
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -114,4 +114,22 @@ test("separate agents never share credentials even within one installation", asy
   const a = installationToken(async () => issue(credentials, iramako));
   const b = installationToken(async () => issue(credentials, other));
   assert.deepEqual(await Promise.all([a(), b(), a()]), ["iramako", "second-fixture", "iramako"]);
+});
+
+test("repository selection defaults to the first grant and rejects out-of-scope targets", () => {
+  const grants = "example/site, example/blog";
+  assert.deepEqual(selectedRepository(grants), { owner: "example", name: "site" });
+  assert.deepEqual(selectedRepository(grants, "example/blog"), { owner: "example", name: "blog" });
+  for (const target of [
+    "another/site",
+    "example/other",
+    "example/site/../blog",
+    "",
+    "example/site?",
+  ]) {
+    assert.throws(() => selectedRepository(grants, target));
+  }
+  for (const invalid of ["", "example/..", "example/.", "owner/foo/bar", "example/site#"]) {
+    assert.throws(() => selectedRepository(invalid));
+  }
 });

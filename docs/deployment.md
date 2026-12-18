@@ -12,9 +12,14 @@ commit statuses and deployments. Each owner installs the app on **Only select re
 Store the numeric App ID and generated PEM key only on the private `adiunkt-github` Worker.
 Keep the key outside the checkout. Rotate it by uploading the replacement before revoking the old key.
 
-Each agent deployment binds to a named service entrypoint with a fixed repository.
-`PoppyGitHub` requests tokens for `hasparus/iramako` only. No caller supplies a repository or
-installation ID. The agent caches the token in memory until one minute before expiry.
+Bind each agent to its own entrypoint on `adiunkt-github`.
+
+- `PoppyGitHub` grants access to `hasparus/iramako`.
+- `MuminekGitHub` uses the `MUMINEK_REPOSITORY` secret.
+- `MusselGitHub` accepts one of the comma-separated `owner/repo` entries in `MUSSEL_REPOSITORIES`. The first is the default.
+
+Add a repository to both the GitHub installation and the corresponding Worker secret.
+Each token covers one repository. Keep token caches separate per repository.
 
 For another agent, add a trusted owner and repository in `repositories.ts` and a dedicated
 entrypoint in `github-service.ts`. Bind the new Worker only to that entrypoint. Keep its
