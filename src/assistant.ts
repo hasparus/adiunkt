@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { MuminekGitHub, MusselGitHub } from "./github-service.ts";
 import type { Drafting } from "./worker.ts";
 
+import { mailbox } from "./avatar.ts";
 import { board, event, type Stage } from "./board.ts";
 import { previewTool, type PreviewEnv } from "./dev-server.ts";
 import { plan, type Proposal } from "./draft.ts";
@@ -46,8 +47,11 @@ export class Task extends DurableObject<Env> {
   async accept(job: Job) {
     await this.tasks.accept(job);
   }
-  async page(req: Request) {
-    return this.tasks.page(req);
+  async avatar(value?: string) {
+    return this.tasks.avatar(value);
+  }
+  async page(req: Request, admin = false) {
+    return this.tasks.page(req, undefined, admin);
   }
   async update(id: string, stage: Stage, pr?: number, run?: { ms: number; usage: Usage }) {
     this.tasks.update(id, stage, pr, run);
@@ -152,7 +156,7 @@ export class Task extends DurableObject<Env> {
         ])
         .parse(reply);
       await this.env.EMAIL.send({
-        from: this.env.INBOX,
+        from: mailbox(this.env.AGENT_NAME, this.env.INBOX, await tracker.avatar()),
         to: job.sender,
         subject:
           "Re: " +
@@ -180,8 +184,11 @@ export class Task extends DurableObject<Env> {
 }
 
 export class BoardService extends WorkerEntrypoint<Env> {
-  async page(req: Request) {
-    return this.env.Tasks.getByName("board").page(req);
+  async avatar(value: string) {
+    return this.env.Tasks.getByName("board").avatar(value);
+  }
+  async page(req: Request, admin = false) {
+    return this.env.Tasks.getByName("board").page(req, admin);
   }
   async sessions(url: string) {
     return this.env.Tasks.getByName("board").sessions(url);

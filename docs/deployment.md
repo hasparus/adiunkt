@@ -190,3 +190,14 @@ message text, model inputs and responses, task events and sent answers. Exports 
 contain private source code and personal data. Keep them private and obtain permission
 before sharing or training. Images are counted, not embedded. Operational traces
 expire separately.
+
+## Agent identity
+
+Sign in with the administrator passkey at `/`. Select the agent name on
+`/tasks/poppy`, `/tasks/muminek` or `/tasks/mussel` to change its emoji.
+Only the picker loads Polish search data from jsDelivr. The board and email
+sender name use the saved Unicode character. Mail clients choose the profile image.
+
+[Kanban](https://shadcnstudio.com/r/components/base-nova/kanban-01.json)
+and [emoji picker](https://frimousse.liveblocks.io/r/emoji-picker) are adapted
+from [Shadcn Studio](licenses/shadcn-studio.txt) and [Frimousse](licenses/frimousse.txt).

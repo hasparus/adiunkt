@@ -225,10 +225,10 @@ test("the board moves cards by drag and keyboard and restores a refused move", a
     return route.fulfill({ headers: Object.fromEntries(view.headers), body: html });
   });
   await page.goto("https://example.org/tasks/poppy");
-  await page.locator("article").dragTo(page.locator(".lane").first());
+  await page.locator(".handle").dragTo(page.locator(".lane").first(), { steps: 10 });
   await page.getByText(/Zapisano układ/).waitFor();
   await page.locator("select").selectOption("2");
-  await page.waitForFunction("!document.body.hasAttribute('data-saving')");
+  await page.locator("select:enabled").waitFor();
   await page.locator("select").selectOption("3");
   await page.getByText(/Nie udało się zapisać/).waitFor();
   assert.equal(
@@ -236,4 +236,31 @@ test("the board moves cards by drag and keyboard and restores a refused move", a
     "working",
   );
   assert.deepEqual(moves, ["0," + id, "2," + id, "3," + id]);
+});
+
+test("the private link exchanges its fragment before loading the board", async (t) => {
+  const browser = await chromium.launch(
+    executablePath ? { executablePath } : { channel: "chrome" },
+  );
+  t.after(async () => browser.close());
+  const page = await browser.newPage(devices["iPhone 13"]);
+  const token = "a".repeat(48);
+  const origin = "https://example.org/tasks/poppy";
+  let exchanged = false;
+  await page.route("https://example.org/**", async (route) => {
+    const req = route.request();
+    if (req.url().endsWith("/gallery.js"))
+      return route.fulfill({ contentType: "text/javascript", body: gallery });
+    if (req.method() === "POST") {
+      exchanged = req.postData() === token && req.url() === origin;
+      return route.fulfill({ status: exchanged ? 204 : 403 });
+    }
+    const view = await boardPage("poppy", exchanged ? [] : null, "example/site");
+    return route.fulfill({ body: await view.text(), headers: Object.fromEntries(view.headers) });
+  });
+  await page.goto(origin + "#" + token);
+  await page.locator("[data-slot=kanban-board]").waitFor({ timeout: 8000 });
+  assert.equal(page.url(), origin);
+  assert.equal(exchanged, true);
+  assert.equal(await page.locator("#identity").count(), 0);
 });

@@ -4,7 +4,8 @@ import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { LiquidGlass } from "simple-liquid-glass";
 
-import { mountBoard } from "../client/board.ts";
+import { mountAvatar } from "../client/avatar.tsx";
+import { mountBoard } from "../client/kanban-01.tsx";
 
 type Shot = { src: string; label: string };
 
@@ -112,4 +113,22 @@ if (document.querySelector("footer .action")) {
     </StrictMode>,
   );
 }
-if (document.querySelector(".grid") && !location.hash) mountBoard();
+async function exchange(token: string) {
+  history.replaceState(null, "", location.pathname);
+  const main = document.querySelector("main")!;
+  main.textContent = "Otwieram zadania…";
+  try {
+    const response = await fetch(location.pathname, { method: "POST", body: token });
+    if (response.ok) location.reload();
+    else main.textContent = "Link wygasł. Otwórz nowszą wiadomość.";
+  } catch {
+    main.textContent = "Brak połączenia. Otwórz link ponownie.";
+  }
+}
+if (location.pathname.startsWith("/tasks/") && location.hash) void exchange(location.hash.slice(1));
+else {
+  const grid = document.querySelector(".grid");
+  if (grid) mountBoard(grid);
+  const identity = document.getElementById("identity");
+  if (identity) mountAvatar(identity);
+}

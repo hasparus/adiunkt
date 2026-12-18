@@ -3,6 +3,7 @@ import type { Job } from "./poppy.ts";
 import type { Review } from "./verification.ts";
 
 import { digest, random } from "./auth.ts";
+import { avatars, validEmoji, mailbox } from "./avatar.ts";
 import { boardPage } from "./board-page.ts";
 import { addUsage, usage, type Usage } from "./meter.ts";
 
@@ -47,6 +48,13 @@ export function board(
   env: Env,
   record: (id: string, entry: Entry) => void,
 ) {
+  function avatar(value?: string) {
+    if (value !== undefined) {
+      if (!validEmoji(value)) throw new Error("Expected one emoji");
+      kv.put("avatar", value);
+    }
+    return kv.get<string>("avatar") ?? avatars[agent];
+  }
   const path = "/tasks/" + agent;
   const cookie = "__Host-board-" + agent;
   const get = (id: string) => kv.get<RecordCard>("board:" + id);
@@ -106,7 +114,7 @@ export function board(
         ...(job.messageId && { "In-Reply-To": job.messageId, References: job.messageId }),
       };
       await env.EMAIL.send({
-        from: env.INBOX,
+        from: mailbox(agent, env.INBOX, avatar()),
         to: job.sender,
         subject: "Re: " + (job.subject || "Zadanie").replaceAll(/[\r\n]/g, " ").slice(0, 150),
         headers,
@@ -142,7 +150,7 @@ export function board(
     task.stage = stage;
     save(task);
   }
-  async function page(req: Request, user?: string) {
+  async function page(req: Request, user?: string, admin = false) {
     const url = new URL(req.url);
 
     if (url.origin !== env.ORIGIN || url.pathname !== path) return deny();
@@ -175,7 +183,7 @@ export function board(
         .map((s) => s.trim())
         .includes(owner)
     )
-      return exchange || move ? deny() : boardPage(agent, null, env.REPOSITORY);
+      return exchange || move ? deny() : boardPage(agent, null, env.REPOSITORY, avatar(), admin);
     if (move) {
       const size = Number(req.headers.get("Content-Length"));
       if (!Number.isInteger(size) || size < 1 || size > 16_384) return deny();
@@ -212,7 +220,7 @@ export function board(
     const cards = Array.from(kv.list<RecordCard>({ prefix: "board:" }), ([, card]) => card)
       .filter((card) => card.sender === owner)
       .sort((a, b) => (a.rank ?? -1) - (b.rank ?? -1) || b.updated - a.updated);
-    return boardPage(agent, cards, env.REPOSITORY);
+    return boardPage(agent, cards, env.REPOSITORY, avatar(), admin);
   }
-  return { accept, update, page };
+  return { accept, update, page, avatar };
 }

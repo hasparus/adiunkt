@@ -140,3 +140,16 @@ test("session exports preserve ordering and isolate tasks without leaking access
   assert.doesNotMatch(last, /another task/);
   db.close();
 });
+test("an agent has one Unicode emoji on its board and outgoing mail", async () => {
+  const { tasks, mails } = fixture();
+  assert.throws(() => tasks.avatar("A\r\nTo: bad"));
+  assert.throws(() => tasks.avatar("🌺🌺"));
+  tasks.avatar("👩🏽‍💻");
+  await tasks.accept(job);
+  assert.deepEqual(mails[0]?.from, { name: "👩🏽‍💻 poppy", email: "poppy@example.org" });
+  const page = await (await tasks.page(new Request(url))).text();
+  assert.match(page, /👩🏽‍💻 poppy/);
+  assert.doesNotMatch(page, /id="identity"/);
+  const admin = await (await tasks.page(new Request(url), job.sender, true)).text();
+  assert.match(admin, /id="identity"/);
+});

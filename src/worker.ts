@@ -13,6 +13,7 @@ import type { BoardService } from "./assistant.ts";
 import type { PoppyGitHub } from "./github-service.ts";
 
 import { auth, loginPage } from "./auth.ts";
+import { mailbox, validEmoji } from "./avatar.ts";
 import { board, event, type Stage } from "./board.ts";
 import { reserveBrowser } from "./browser-budget.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
@@ -375,7 +376,7 @@ export class Poppy extends DurableObject<Env> {
       .replaceAll(/[\r\n]/g, " ")
       .slice(0, 150);
     const mail: EmailMessageBuilder = {
-      from: this.env.INBOX,
+      from: mailbox("poppy", this.env.INBOX, this.tasks.avatar()),
       to: job.sender,
       subject: "notice" in job ? subject : "Re: " + subject.replace(/^(Re: )+/i, ""),
       text: response.text + "\n\nPoppy · Iramako",
@@ -394,7 +395,7 @@ export class Poppy extends DurableObject<Env> {
   }
   async web(req: Request) {
     const renderReview = async (state: Parameters<typeof renderPage>[0]) =>
-      renderPage(state, this.env.AGENT_NAME);
+      renderPage(state, this.tasks.avatar() + " " + (this.env.AGENT_NAME || "adiunkt"));
     const { env } = this,
       url = new URL(req.url);
 
@@ -416,9 +417,23 @@ export class Poppy extends DurableObject<Env> {
       if (url.pathname === "/sessions/mussel") return env.MUSSEL.sessions(req.url);
       return deny();
     }
-    if (!["/", "/before", "/after", "/media", "/tasks/poppy"].includes(url.pathname)) return deny();
     const user = await login.user(req);
-    if (url.pathname === "/tasks/poppy") return this.tasks.page(req, user ?? undefined);
+    const admin = Boolean(this.admin && user === this.admin);
+    if (url.pathname.startsWith("/avatar/")) {
+      if (!admin || req.method !== "POST" || req.headers.get("Origin") !== env.ORIGIN)
+        return deny();
+      const value = await req.text();
+      if (!validEmoji(value)) return deny();
+      if (url.pathname === "/avatar/poppy") this.tasks.avatar(value);
+      else if (url.pathname === "/avatar/muminek") await env.MUMINEK.avatar(value);
+      else if (url.pathname === "/avatar/mussel") await env.MUSSEL.avatar(value);
+      else return deny();
+      return new Response(null, { status: 204 });
+    }
+    if (url.pathname === "/tasks/muminek") return env.MUMINEK.page(req, admin);
+    if (url.pathname === "/tasks/mussel") return env.MUSSEL.page(req, admin);
+    if (url.pathname === "/tasks/poppy") return this.tasks.page(req, user ?? undefined, admin);
+    if (!["/", "/before", "/after", "/media"].includes(url.pathname)) return deny();
     if (!user) return req.method === "GET" ? loginPage(false, env.AGENT_NAME) : deny();
     const id = url.searchParams.get("id") ?? "";
     if (!id && url.pathname === "/") return renderReview({ signedIn: true });
@@ -560,9 +575,6 @@ const handler = {
       )
         return deny();
     }
-    const path = new URL(req.url).pathname;
-    if (path === "/tasks/muminek") return env.MUMINEK.page(req);
-    if (path === "/tasks/mussel") return env.MUSSEL.page(req);
     return env.Poppy.getByName("iramako").web(req);
   },
 } satisfies ExportedHandler<Env, Message>;
