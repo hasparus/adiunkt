@@ -1,8 +1,8 @@
 import { z } from "zod";
 
+import { repository } from "./github-app.ts";
 import { applyChange, allowedPath, canPublish, type Change } from "./poppy.ts";
 
-const repository = "hasparus/iramako";
 const title = "Poppy · zmiany w witrynie Iramako";
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const ref = z.object({ sha });
@@ -80,19 +80,23 @@ function formatDiff(diff: z.infer<typeof comparison>, from: string, to: string) 
   return text;
 }
 
-export function github(token: string) {
+export function github(getToken: (invalid?: string) => Promise<string>) {
   async function api(route: string, body?: z.core.util.JSONType, method = "POST", missing = false) {
-    const response = await fetch("https://api.github.com/repos/" + repository + route, {
-      headers: {
-        Authorization: "Bearer " + token,
-        "User-Agent": "Adiunkt",
-        "Content-Type": "application/json",
-      },
-      method: body ? method : "GET",
-      body: body ? JSON.stringify(body) : null,
-      redirect: "error",
-      signal: AbortSignal.timeout(20_000),
-    });
+    const send = async (token: string) =>
+      fetch("https://api.github.com/repos/" + repository + route, {
+        headers: {
+          Authorization: "Bearer " + token,
+          "User-Agent": "Adiunkt",
+          "Content-Type": "application/json",
+        },
+        method: body ? method : "GET",
+        body: body ? JSON.stringify(body) : null,
+        redirect: "error",
+        signal: AbortSignal.timeout(20_000),
+      });
+    const token = await getToken();
+    const first = await send(token);
+    const response = first.status === 401 ? await send(await getToken(token)) : first;
     if (missing && response.status === 404) return null;
     if (!response.ok) throw new Error("GitHub " + response.status);
     return response.json();

@@ -5,9 +5,14 @@ Use a test repository and mailbox for the first deployment.
 
 ## GitHub and Vercel
 
-The repository is fixed to `hasparus/iramako` in `github.ts` and `review.ts`.
-Scope `GITHUB_TOKEN` to that repository alone. Grant read/write access to contents and pull requests,
-and read access to checks, commit statuses and deployments. Rotate the token before expiry.
+[Register a private GitHub App](https://github.com/settings/apps/new?name=adiunkt-iramako&url=https%3A%2F%2Fadiunkt.palestra.sh&public=false&webhook_active=false&contents=write&pull_requests=write&checks=read&statuses=read&deployments=read) under `hasparus`.
+Disable webhooks. Grant write access to contents and pull requests and read access to checks,
+commit statuses and deployments. Install on **Only select repositories** → `hasparus/iramako`.
+Keep this app dedicated to Poppy.
+
+Store the numeric App ID and a generated PEM private key as Worker secrets.
+Keep the key outside the checkout. The Worker discovers the installation and renews its
+repository-scoped token in memory. To rotate the key, upload a new one before revoking the old one.
 
 Require checks on `main`, prohibit direct pushes and bypasses, and enable squash merges.
 Treat build scripts and dependencies as untrusted. Keep secrets out of PR builds and limit CI tokens to read access.
@@ -32,7 +37,8 @@ Configure these variables in `wrangler.jsonc`. Keep `LIVE` set to `no` during se
 ```sh
 ./node_modules/.bin/wrangler login
 ./node_modules/.bin/wrangler deploy
-./node_modules/.bin/wrangler secret put GITHUB_TOKEN
+./node_modules/.bin/wrangler secret put GITHUB_APP_ID
+./node_modules/.bin/wrangler secret put GITHUB_APP_PRIVATE_KEY < /path/to/private-key.pem
 ./node_modules/.bin/wrangler secret put SENDERS
 nub run login
 ```

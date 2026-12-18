@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { github } from "./github.ts";
 
-const git = github("test");
+const git = github(async () => "test");
 const base = "a".repeat(40),
   head = "b".repeat(40),
   tree = "c".repeat(40),

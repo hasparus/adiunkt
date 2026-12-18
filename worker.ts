@@ -14,6 +14,7 @@ import { z } from "zod";
 import { auth, loginPage } from "./auth.ts";
 import { reserveBrowser } from "./browser-budget.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
+import { installationToken } from "./github-app.ts";
 import { github } from "./github.ts";
 import { receive, type Job } from "./poppy.ts";
 import { preamble } from "./prompts.ts";
@@ -33,7 +34,8 @@ interface Env {
   LIVE: string;
   MODEL: string;
   PI_LOGIN: string;
-  GITHUB_TOKEN: string;
+  GITHUB_APP_ID: string;
+  GITHUB_APP_PRIVATE_KEY: string;
   ORIGIN: string;
   AGENT_NAME?: string;
   DEVICES: string;
@@ -51,7 +53,7 @@ const authSchema = z
   })
   .loose();
 export class Poppy extends DurableObject<Env> {
-  private readonly git = github(this.env.GITHUB_TOKEN);
+  private readonly git = github(installationToken(this.env));
   private makeModels() {
     const { storage } = this.ctx;
     const credentials = new (class extends InMemoryCredentialStore {
