@@ -93,7 +93,7 @@ export function github(repository: string, getToken: (invalid?: string) => Promi
         },
         method: body ? method : "GET",
         body: body ? JSON.stringify(body) : null,
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(20_000),
       });
     const token = await getToken();

@@ -28,7 +28,7 @@ test("one signed exchange per renewal, scoped to Iramako", async (t) => {
   t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {
     const auth = new Headers(init.headers).get("Authorization") ?? "";
     const [header = "", payload = "", signature = ""] = auth.slice(7).split(".");
-    assert.equal(init.redirect, "error");
+    assert.equal(init.redirect, "manual");
     assert.ok(
       verify(
         "RSA-SHA256",

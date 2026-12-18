@@ -30,7 +30,7 @@ export async function issue(env: Credentials, repo: Repository) {
   async function request(path: string, body?: z.core.util.JSONType) {
     const response = await fetch("https://api.github.com" + path, {
       method: body ? "POST" : "GET",
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(20_000),
       headers: {
         "User-Agent": "Adiunkt",
