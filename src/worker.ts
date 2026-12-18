@@ -8,7 +8,7 @@ import { createRegistry, Harness, type ToolRegistration } from "@earendil-works/
 import { obj, str } from "@earendil-works/pi-schema";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 import { z } from "zod";
 
 import type { PoppyGitHub } from "./github-service.ts";
@@ -19,7 +19,7 @@ import { reserveBrowser } from "./browser-budget.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
 import { github, installationToken } from "./github.ts";
 import { receive, type Job } from "./poppy.ts";
-import { preamble } from "./prompts.ts";
+import { preamble, drafting } from "./prompts.ts";
 import { renderReview as renderPage } from "./review.ts";
 import { picture } from "./shots.ts";
 import { inspectReview, type CheckInput } from "./verification.ts";
@@ -101,6 +101,26 @@ export class Poppy extends DurableObject<Env> {
       },
     );
     if (!ok) throw new Error("ChatGPT authentication unavailable");
+  }
+  async draft(input: string) {
+    await this.checkLogin();
+    const model = this.provider.models.getModel("openai-codex", this.env.MODEL)!;
+    const result = await this.provider.models.completeSimple(
+      model,
+      {
+        systemPrompt: drafting,
+        messages: [{ role: "user", content: input, timestamp: Date.now() }],
+      },
+      { transport: "sse" },
+    );
+    if (result.stopReason !== "stop") {
+      if (/blocked/i.test(result.errorMessage ?? "")) throw new Error("Model request blocked");
+      throw new Error("Incomplete draft");
+    }
+    return result.content
+      .filter((c) => c.type === "text")
+      .map((c) => c.text)
+      .join("");
   }
   private readonly harness = new PiHarness({
     defaults: {
@@ -339,6 +359,12 @@ export class Poppy extends DurableObject<Env> {
     } catch {
       return renderReview({ error: true });
     }
+  }
+}
+export class Drafting extends WorkerEntrypoint<Env> {
+  async complete(input: string) {
+    if (this.env.LIVE !== "yes" || input.length > 200_000) throw new Error("Drafting unavailable");
+    return this.env.Poppy.getByName("iramako").draft(input);
   }
 }
 const handler = {

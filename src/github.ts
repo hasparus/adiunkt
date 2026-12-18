@@ -1,9 +1,8 @@
 import { z } from "zod";
 
-import { applyChange, allowedPath, canPublish, type Change } from "./poppy.ts";
+import { applyChange, allowedPath, sourcePath, canPublish, type Change } from "./poppy.ts";
 import { selectedRepository } from "./repositories.ts";
 
-const title = "Poppy · zmiany w witrynie Iramako";
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const ref = z.object({ sha });
 const branch = z.object({ object: ref });
@@ -40,9 +39,9 @@ const failures = new Set([
   "stale",
 ]);
 
-function branchName(id: string) {
+function branchName(agent: string, id: string) {
   if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Invalid task");
-  return "poppy/" + id;
+  return agent + "/" + id;
 }
 
 function formatDiff(diff: z.infer<typeof comparison>, from: string, to: string) {
@@ -68,7 +67,14 @@ function formatDiff(diff: z.infer<typeof comparison>, from: string, to: string) 
   return text;
 }
 
-export function github(repository: string, getToken: (invalid?: string) => Promise<string>) {
+export function github(
+  repository: string,
+  getToken: (invalid?: string) => Promise<string>,
+  agent: "poppy" | "muminek" | "mussel" = "poppy",
+) {
+  const title =
+    agent === "poppy" ? "Poppy · zmiany w witrynie Iramako" : agent + " · propozycja zmian";
+  const permits = agent === "poppy" ? allowedPath : sourcePath;
   const { owner } = selectedRepository(repository, repository);
   const pull = z.object({
     number: z.int().positive(),
@@ -104,7 +110,7 @@ export function github(repository: string, getToken: (invalid?: string) => Promi
     return response.json();
   }
   async function read(base: string, path: string) {
-    if (!allowedPath(path)) throw new Error("Outside workspace");
+    if (!permits(path)) throw new Error("Outside workspace");
     const result = await api(
       "/contents/" + path.split("/").map(encodeURIComponent).join("/") + "?ref=" + sha.parse(base),
       undefined,
@@ -162,7 +168,7 @@ export function github(repository: string, getToken: (invalid?: string) => Promi
       close ? await api(route, { state: "closed" }, "PATCH") : await api(route),
     );
     if (expected !== undefined && pr.head.sha !== expected) throw new Error("PR changed");
-    if (pr.number !== number || pr.head.ref !== branchName(id))
+    if (pr.number !== number || pr.head.ref !== branchName(agent, id))
       throw new Error("Unexpected pull request");
     return pr;
   }
@@ -213,7 +219,7 @@ export function github(repository: string, getToken: (invalid?: string) => Promi
     const entries = await Promise.all(
       Array.from(groups, async ([path, edits]) => {
         let content = await read(base, path);
-        for (const edit of edits) content = applyChange(content, edit);
+        for (const edit of edits) content = applyChange(content, edit, permits);
         return {
           path,
           type: "blob",
@@ -243,7 +249,7 @@ export function github(repository: string, getToken: (invalid?: string) => Promi
     changes: Change[],
     existing?: number,
   ) {
-    const head = branchName(id);
+    const head = branchName(agent, id);
     const pr =
       existing === undefined
         ? z
@@ -311,9 +317,7 @@ export function github(repository: string, getToken: (invalid?: string) => Promi
       return {
         base: commit.sha,
         tree: commit.commit.tree.sha,
-        paths: tree.tree
-          .filter((e) => e.mode === "100644" && allowedPath(e.path))
-          .map((e) => e.path),
+        paths: tree.tree.filter((e) => e.mode === "100644" && permits(e.path)).map((e) => e.path),
       };
     },
     async close(id: string, number: number, expected: string) {

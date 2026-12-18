@@ -1,0 +1,117 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "adiunkt-assistant",
+  "main": "src/assistant.ts",
+  "compatibility_date": "2026-04-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["Task"],
+    },
+  ],
+  "env": {
+    "muminek": {
+      "name": "adiunkt-muminek",
+      "vars": {
+        "AGENT_NAME": "muminek",
+        "LIVE": "no",
+      },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "Tasks",
+            "class_name": "Task",
+          },
+        ],
+      },
+      "services": [
+        {
+          "binding": "GITHUB",
+          "service": "adiunkt-github",
+          "entrypoint": "MuminekGitHub",
+        },
+        {
+          "binding": "AI",
+          "service": "adiunkt",
+          "entrypoint": "Drafting",
+        },
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL",
+        },
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "JOBS",
+            "queue": "adiunkt-muminek-jobs",
+          },
+        ],
+        "consumers": [
+          {
+            "queue": "adiunkt-muminek-jobs",
+            "max_batch_size": 1,
+            "max_retries": 5,
+            "max_concurrency": 1,
+            "retry_delay": 30,
+            "dead_letter_queue": "adiunkt-muminek-failed",
+          },
+        ],
+      },
+    },
+    "mussel": {
+      "name": "adiunkt-mussel",
+      "vars": {
+        "AGENT_NAME": "mussel",
+        "LIVE": "no",
+      },
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "Tasks",
+            "class_name": "Task",
+          },
+        ],
+      },
+      "services": [
+        {
+          "binding": "GITHUB",
+          "service": "adiunkt-github",
+          "entrypoint": "MusselGitHub",
+        },
+        {
+          "binding": "AI",
+          "service": "adiunkt",
+          "entrypoint": "Drafting",
+        },
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL",
+        },
+      ],
+      "queues": {
+        "producers": [
+          {
+            "binding": "JOBS",
+            "queue": "adiunkt-mussel-jobs",
+          },
+        ],
+        "consumers": [
+          {
+            "queue": "adiunkt-mussel-jobs",
+            "max_batch_size": 1,
+            "max_retries": 5,
+            "max_concurrency": 1,
+            "retry_delay": 30,
+            "dead_letter_queue": "adiunkt-mussel-failed",
+          },
+        ],
+      },
+    },
+  },
+}

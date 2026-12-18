@@ -119,3 +119,17 @@ Unused time stays reserved. Exhaustion blocks publication and leaves the PR open
 This application limit covers one Durable Object. Keep its storage across deployments.
 Check Cloudflare billing separately for actual session duration, concurrent browsers,
 other workloads and plan fees. Cloudflare imposes no maximum lifetime on active sessions.
+
+## PR-only mailboxes
+
+Use `wrangler.assistant.jsonc` with `--env muminek` or `--env mussel`.
+For each environment, create the two configured queues and set `INBOX`, `SENDERS`
+and `REPOSITORY` as Worker secrets. Route only the exact mailbox. Deploy with
+`--var LIVE:yes` after testing the GitHub installation and model access.
+
+Each Worker owns its queue and task storage. The private `Drafting` binding on
+`adiunkt` runs a fresh request without tools or conversation history. Test generation
+from the deployed Worker. A successful OAuth refresh only checks login.
+
+These mailboxes answer questions and propose source changes on branches off `main`.
+Review CI and merge on GitHub. They have no browser, publication or email approval flow.

@@ -106,17 +106,35 @@ export const answer = z.strictObject({
     .max(50),
 });
 export type Change = z.infer<typeof answer>["changes"][number];
+export function sourcePath(path: string) {
+  return (
+    /^(src|app|components|constants|hooks|utils|messages|tests|lib)\//.test(path) &&
+    validPath(path, true) &&
+    /\.(?:tsx?|jsx?|svelte|json|css|md|html|mjs)$/.test(path)
+  );
+}
+function validPath(path: string, svelte = false) {
+  return path
+    .split("/")
+    .every((part) =>
+      /^[\p{L}\p{N}_@()[\]-][\p{L}\p{N}_.@()[\] +-]*$/u.test(
+        svelte ? part.replace(/^\+/, "x+") : part,
+      ),
+    );
+}
 export function allowedPath(path: string) {
   return (
     /^(src\/|public\/|package\.json$|(?:bun|nub)\.lock$|astro\.config\.mjs$|tsconfig\.json$)/.test(
       path,
-    ) &&
-    path.split("/").every((part) => /^[\p{L}\p{N}_@()[\]-][\p{L}\p{N}_.@()[\] +-]*$/u.test(part))
+    ) && validPath(path)
   );
 }
-export function applyChange(old: string | null, { path, before, after }: Change) {
-  if (!allowedPath(path) || before === after || after?.includes("\0"))
-    throw new Error("Invalid edit");
+export function applyChange(
+  old: string | null,
+  { path, before, after }: Change,
+  permits = allowedPath,
+) {
+  if (!permits(path) || before === after || after?.includes("\0")) throw new Error("Invalid edit");
   if (before === null) {
     if (old !== null) throw new Error("Existing file");
     return after;
