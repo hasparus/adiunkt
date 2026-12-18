@@ -1,17 +1,19 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 
 import { issue, type Credentials } from "./github-app.ts";
-import { iramako, selectedRepository } from "./repositories.ts";
+import { selectedRepository } from "./repositories.ts";
 
-export class PoppyGitHub extends WorkerEntrypoint<Credentials> {
-  async issueToken() {
-    return issue(this.env, iramako);
+export class PoppyGitHub extends WorkerEntrypoint<Credentials & { POPPY_REPOSITORIES: string }> {
+  async issueToken(requested?: string) {
+    return issue(this.env, selectedRepository(this.env.POPPY_REPOSITORIES, requested));
   }
 }
 
-export class MuminekGitHub extends WorkerEntrypoint<Credentials & { MUMINEK_REPOSITORY: string }> {
-  async issueToken() {
-    return issue(this.env, selectedRepository(this.env.MUMINEK_REPOSITORY));
+export class MuminekGitHub extends WorkerEntrypoint<
+  Credentials & { MUMINEK_REPOSITORIES: string }
+> {
+  async issueToken(requested?: string) {
+    return issue(this.env, selectedRepository(this.env.MUMINEK_REPOSITORIES, requested));
   }
 }
 

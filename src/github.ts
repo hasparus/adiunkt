@@ -1,25 +1,12 @@
 import { z } from "zod";
 
 import { applyChange, allowedPath, canPublish, type Change } from "./poppy.ts";
-import { iramako } from "./repositories.ts";
+import { selectedRepository } from "./repositories.ts";
 
-const repository = iramako.owner + "/" + iramako.name;
 const title = "Poppy · zmiany w witrynie Iramako";
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const ref = z.object({ sha });
 const branch = z.object({ object: ref });
-const pull = z.object({
-  number: z.int().positive(),
-  state: z.literal("open"),
-  draft: z.boolean().optional(),
-  mergeable: z.boolean().nullable().optional(),
-  base: z.object({ ref: z.literal("main") }),
-  head: ref.extend({ ref: z.string(), repo: z.object({ full_name: z.literal(repository) }) }),
-});
-const pullState = pull.extend({
-  state: z.enum(["open", "closed"]),
-  merged: z.boolean().optional(),
-});
 const creator = z.object({ login: z.string() }).nullable();
 const comparison = z.object({
   truncated: z.literal(false).optional(),
@@ -81,7 +68,21 @@ function formatDiff(diff: z.infer<typeof comparison>, from: string, to: string) 
   return text;
 }
 
-export function github(getToken: (invalid?: string) => Promise<string>) {
+export function github(repository: string, getToken: (invalid?: string) => Promise<string>) {
+  const { owner } = selectedRepository(repository, repository);
+  const pull = z.object({
+    number: z.int().positive(),
+    state: z.literal("open"),
+    draft: z.boolean().optional(),
+    mergeable: z.boolean().nullable().optional(),
+    base: z.object({ ref: z.literal("main") }),
+    head: ref.extend({ ref: z.string(), repo: z.object({ full_name: z.literal(repository) }) }),
+  });
+  const pullState = pull.extend({
+    state: z.enum(["open", "closed"]),
+    merged: z.boolean().optional(),
+  });
+
   async function api(route: string, body?: z.core.util.JSONType, method = "POST", missing = false) {
     const send = async (token: string) =>
       fetch("https://api.github.com/repos/" + repository + route, {
@@ -250,9 +251,7 @@ export function github(getToken: (invalid?: string) => Promise<string>) {
             .max(1)
             .parse(
               await api(
-                "/pulls?state=all&head=" +
-                  encodeURIComponent(iramako.owner + ":" + head) +
-                  "&per_page=2",
+                "/pulls?state=all&head=" + encodeURIComponent(owner + ":" + head) + "&per_page=2",
               ),
             )[0]
         : pull.parse(await scopedPull(id, existing));

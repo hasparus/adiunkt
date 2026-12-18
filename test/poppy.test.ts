@@ -122,7 +122,7 @@ test("GitHub merge call pins the approved head and targets Iramako only", async 
       base: { ref: "main" },
     });
   });
-  const agent = github(async () => "test");
+  const agent = github("hasparus/iramako", async () => "test");
   await assert.rejects(agent.publish("abc", 1, "c".repeat(40)));
   assert.equal(urls.length, 1);
   await agent.publish("abc", 1, head);

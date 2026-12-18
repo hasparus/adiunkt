@@ -35,6 +35,7 @@ interface Env {
   LIVE: string;
   MODEL: string;
   PI_LOGIN: string;
+  REPOSITORY: string;
   GITHUB: Service<PoppyGitHub>;
   ORIGIN: string;
   AGENT_NAME?: string;
@@ -53,7 +54,10 @@ const authSchema = z
   })
   .loose();
 export class Poppy extends DurableObject<Env> {
-  private readonly git = github(installationToken(async () => this.env.GITHUB.issueToken()));
+  private readonly git = github(
+    this.env.REPOSITORY,
+    installationToken(async () => this.env.GITHUB.issueToken(this.env.REPOSITORY)),
+  );
   private makeModels() {
     const { storage } = this.ctx;
     const credentials = new (class extends InMemoryCredentialStore {

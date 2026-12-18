@@ -5,8 +5,9 @@ import { z } from "zod";
 
 import { issue } from "../src/github-app.ts";
 import { github, installationToken } from "../src/github.ts";
-import { iramako, selectedRepository } from "../src/repositories.ts";
+import { selectedRepository } from "../src/repositories.ts";
 
+const iramako = selectedRepository("hasparus/iramako");
 const decode = (s: string) => atob(s.replaceAll("-", "+").replaceAll("_", "/"));
 const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const credentials = {
@@ -92,7 +93,7 @@ test("retry once on revoked credentials, never on a permission denial", async (t
     seen.push(new Headers(init.headers).get("Authorization") ?? "");
     return new Response(null, { status });
   });
-  const git = github(async (invalid) => (invalid ? "fresh" : "original"));
+  const git = github("hasparus/iramako", async (invalid) => (invalid ? "fresh" : "original"));
   await assert.rejects(git.snapshot(), /GitHub 401/);
   status = 403;
   await assert.rejects(git.snapshot(), /GitHub 403/);
@@ -132,4 +133,24 @@ test("repository selection defaults to the first grant and rejects out-of-scope 
   for (const invalid of ["", "example/..", "example/.", "owner/foo/bar", "example/site#"]) {
     assert.throws(() => selectedRepository(invalid));
   }
+});
+
+test("secondary grants request exactly one repository and reject targets outside the list", async (t) => {
+  const grants = "hasparus/first,hasparus/second";
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {
+    requests.push(url);
+    if (url.endsWith("/installation")) return Response.json(installation);
+    z.object({ repositories: z.tuple([z.literal("second")]) }).parse(
+      JSON.parse(z.string().parse(init.body)),
+    );
+    return Response.json({
+      token: "second",
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+  });
+  assert.throws(() => selectedRepository(grants, "other/second"));
+  await issue(credentials, selectedRepository(grants, "hasparus/second"));
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0], "https://api.github.com/repos/hasparus/second/installation");
 });

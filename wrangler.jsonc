@@ -49,6 +49,7 @@
   },
   "vars": {
     "LIVE": "no",
+    "REPOSITORY": "hasparus/iramako",
     "MODEL": "gpt-5.6-sol"
   },
   "r2_buckets": [

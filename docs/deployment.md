@@ -14,16 +14,18 @@ Keep the key outside the checkout. Rotate it by uploading the replacement before
 
 Bind each agent to its own entrypoint on `adiunkt-github`.
 
-- `PoppyGitHub` grants access to `hasparus/iramako`.
-- `MuminekGitHub` uses the `MUMINEK_REPOSITORY` secret.
-- `MusselGitHub` accepts one of the comma-separated `owner/repo` entries in `MUSSEL_REPOSITORIES`. The first is the default.
+| Entrypoint      | Broker secret          |
+| --------------- | ---------------------- |
+| `PoppyGitHub`   | `POPPY_REPOSITORIES`   |
+| `MuminekGitHub` | `MUMINEK_REPOSITORIES` |
+| `MusselGitHub`  | `MUSSEL_REPOSITORIES`  |
 
-Add a repository to both the GitHub installation and the corresponding Worker secret.
+Each secret lists comma-separated `owner/repo` grants. Add repositories to both the GitHub
+installation and the relevant secret. Omitting the target selects the first entry.
 Each token covers one repository. Keep token caches separate per repository.
 
-For another agent, add a trusted owner and repository in `src/repositories.ts` and a dedicated
-entrypoint in `src/github-service.ts`. Bind the new Worker only to that entrypoint. Keep its
-mailbox, sender list, storage and queue separate. Installing the app alone grants no agent access.
+The website Worker pins its target with `REPOSITORY`. Use a separate deployment and storage
+for each site so pending reviews stay attached to their original repository.
 
 Require checks on `main`, prohibit direct pushes and bypasses, and enable squash merges.
 Treat build scripts and dependencies as untrusted. Keep secrets out of PR builds and limit CI tokens to read access.
