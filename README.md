@@ -1,7 +1,5 @@
 # Adiunkt
 
-Website maintenance by email.
-
 Adiunkt turns emails into pull requests.
 Checks the preview in a mobile browser and sends a report with before and after screenshots.
 Log into the review page with a passkey or reply to ask for changes, approve or decline.
