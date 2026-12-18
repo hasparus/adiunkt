@@ -13,6 +13,7 @@ import { z } from "zod";
 
 import type { PoppyGitHub } from "./github-service.ts";
 
+import { checkSession, type Notice } from "./admin.ts";
 import { auth, loginPage } from "./auth.ts";
 import { reserveBrowser } from "./browser-budget.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
@@ -26,12 +27,14 @@ import { Workflow, browserLimitMessage } from "./workflow.ts";
 
 registerLazyOAuthFlows();
 const deny = () => new Response("Odmowa dostępu", { status: 403 });
+type Message = Job | Notice;
 interface Env {
   Poppy: DurableObjectNamespace<Poppy>;
-  JOBS: Queue<Job>;
+  JOBS: Queue<Message>;
   EMAIL: SendEmail;
   INBOX: string;
   SENDERS: string;
+  ADMIN_EMAIL: string;
   LIVE: string;
   MODEL: string;
   PI_LOGIN: string;
@@ -72,21 +75,39 @@ export class Poppy extends DurableObject<Env> {
     return { models, credentials };
   }
   private readonly provider = this.makeModels();
+  private initialized?: Promise<void>;
+  private async loadCredential(seed: z.infer<typeof authSchema>) {
+    const { storage } = this.ctx;
+    const [saved, version] = await Promise.all([
+      storage.get<Credential>("credential"),
+      storage.get<string>("version"),
+    ]);
+    await this.provider.credentials.modify("openai-codex", async () =>
+      version === seed.version && saved ? saved : seed,
+    );
+    await storage.put("version", seed.version);
+  }
+  async checkLogin() {
+    const seed = authSchema.parse(JSON.parse(this.env.PI_LOGIN));
+    this.initialized ??= this.loadCredential(seed);
+    await this.initialized;
+    const ok = await checkSession(
+      async () => this.provider.models.getAuth("openai-codex"),
+      this.admin,
+      seed.version,
+      async (notice) => {
+        if (this.ctx.storage.kv.get("reply:" + notice.id) !== false)
+          await this.env.JOBS.send(notice);
+      },
+    );
+    if (!ok) throw new Error("ChatGPT authentication unavailable");
+  }
   private readonly harness = new PiHarness({
     defaults: {
       model: this.provider.models.getModel("openai-codex", this.env.MODEL)!,
       maxTurns: 25,
     },
     harness: async ({ storage, context, instrument }) => {
-      const seed = authSchema.parse(JSON.parse(this.env.PI_LOGIN));
-      const [saved, version] = await Promise.all([
-        this.ctx.storage.get<Credential>("credential"),
-        this.ctx.storage.get<string>("version"),
-      ]);
-      await this.provider.credentials.modify("openai-codex", async () =>
-        version === seed.version && saved ? saved : seed,
-      );
-      await this.ctx.storage.put("version", seed.version);
       const registry = createRegistry();
       const parameters = obj({ path: str() });
       const read: ToolRegistration<typeof parameters> = {
@@ -118,6 +139,7 @@ export class Poppy extends DurableObject<Env> {
   });
   readonly lifecycle = Lifecycle.install(this).use(this.harness);
   private async prompt(input: Prompt | CheckInput, images: string[] = []) {
+    await this.checkLogin();
     const base = "base" in input ? input.base : null;
     const session = await this.harness.sessions.create(
       base ? {} : { agent: { tools: [], maxTurns: 1 } },
@@ -135,7 +157,15 @@ export class Poppy extends DurableObject<Env> {
       if (base) await this.ctx.storage.delete(key);
     }
   }
+  private readonly admin = allowed(this.env).includes(this.env.ADMIN_EMAIL)
+    ? this.env.ADMIN_EMAIL
+    : "";
   private readonly flow = new Workflow({
+    admin: this.admin,
+    repository: this.env.REPOSITORY,
+    notify: async (notice) => {
+      await this.env.JOBS.send(notice);
+    },
     git: this.git,
     storage: {
       review: async (id) => this.ctx.storage.get("review:" + id),
@@ -173,7 +203,7 @@ export class Poppy extends DurableObject<Env> {
     }
   }
   private readonly deliveries = new Set<string>();
-  async run(job: Job, attempt: number) {
+  async run(job: Message, attempt: number) {
     if (this.deliveries.has(job.id)) return false;
     this.deliveries.add(job.id);
     try {
@@ -182,14 +212,22 @@ export class Poppy extends DurableObject<Env> {
       this.deliveries.delete(job.id);
     }
   }
-  private async deliver(job: Job, attempt: number) {
+  private async deliver(job: Message, attempt: number) {
     if (!allowed(this.env).includes(job.sender)) return true;
     const key = "reply:" + job.id;
     let response = await this.ctx.storage.get<
       { text: string; token?: string; subject?: string } | false
     >(key);
     if (response === false) return true;
-    if (!response) {
+    if ("notice" in job) {
+      if (job.notice !== "outcome" && job.sender !== this.admin) return true;
+      if (
+        job.notice === "login" &&
+        job.id !== "login:" + authSchema.parse(JSON.parse(this.env.PI_LOGIN)).version
+      )
+        return true;
+      response = { text: job.text };
+    } else if (!response) {
       const result = await this.processJob(job);
       if (result === "ignore") return true;
       if (result === "pending" && attempt < 17) return false;
@@ -203,7 +241,7 @@ export class Poppy extends DurableObject<Env> {
     const mail: EmailMessageBuilder = {
       from: this.env.INBOX,
       to: job.sender,
-      subject: "Re: " + subject.replace(/^(Re: )+/i, ""),
+      subject: "notice" in job ? subject : "Re: " + subject.replace(/^(Re: )+/i, ""),
       text: response.text + "\n\nPoppy · Iramako",
       headers: { "Auto-Submitted": "auto-replied" },
     };
@@ -235,7 +273,17 @@ export class Poppy extends DurableObject<Env> {
     if (!id && url.pathname === "/") return renderReview({ signedIn: true });
     if (!/^[a-f0-9]{64}$/.test(id)) return deny();
     const r = await this.flow.get(id);
-    if (!r || r.sender !== user) return deny();
+    if (!r) return deny();
+    if (r.escalation?.requester === user && req.method === "GET" && url.pathname === "/") {
+      if (r.stage === "approve") return renderReview({ merged: true });
+      if (r.stage === "reject") return renderReview({ rejected: true });
+      return renderReview({
+        working: true,
+        subject: r.subject,
+        problem: "Propozycja czeka na decyzję administratora.",
+      });
+    }
+    if (!this.flow.canReview(r, user)) return deny();
     try {
       if (url.pathname !== "/") {
         if (req.method !== "GET") return deny();
@@ -283,7 +331,7 @@ export class Poppy extends DurableObject<Env> {
         ...checks,
         replyTo: replyAddress(this.env.INBOX, r.token),
         subject: r.subject,
-        summary: r.summary,
+        summary: r.escalation ? r.escalation.reason + " " + r.summary : r.summary,
         report: r.report,
         id,
         route: r.route,
@@ -294,6 +342,9 @@ export class Poppy extends DurableObject<Env> {
   }
 }
 const handler = {
+  async scheduled(_event, env) {
+    if (env.LIVE === "yes" && env.PI_LOGIN) await env.Poppy.getByName("iramako").checkLogin();
+  },
   async email(mail, env) {
     if (env.LIVE !== "yes" || mail.rawSize > 500_000) {
       mail.setReject("Unavailable or oversized");
@@ -330,6 +381,6 @@ const handler = {
     }
     return env.Poppy.getByName("iramako").web(req);
   },
-} satisfies ExportedHandler<Env, Job>;
+} satisfies ExportedHandler<Env, Message>;
 
 export { handler as default };

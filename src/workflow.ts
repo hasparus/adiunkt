@@ -1,3 +1,4 @@
+import type { Notice } from "./admin.ts";
 import type { github } from "./github.ts";
 
 import { random } from "./auth.ts";
@@ -24,6 +25,9 @@ type Service = {
   ask: Interpret;
   inspect: (r: Review) => ReturnType<typeof inspectReview>;
   origin: string;
+  repository: string;
+  admin: string;
+  notify: (notice: Notice) => Promise<void>;
 };
 type Work = {
   mode: "task" | "repair" | "question";
@@ -32,6 +36,7 @@ type Work = {
   grant?: Grant | undefined;
 };
 
+const waiting = "Propozycja czeka na decyzję administratora. Dam znać, gdy zapadnie decyzja.";
 const week = 604_800_000;
 const status = (decision: Decision) =>
   decision === "approve"
@@ -56,7 +61,11 @@ export class Workflow {
   private async save(r: Review) {
     await this.s.storage.save(r);
   }
+  canReview(r: Review, user: string) {
+    return r.sender === user && (!r.escalation || user === this.s.admin);
+  }
   private async commit(r: Review, choice: Decision) {
+    if (!this.canReview(r, r.sender)) throw new Error("Review unavailable");
     if (r.stage === choice) return status(choice);
     if (choice === "approve") {
       if (r.stage !== "ready" && r.stage !== "publishing") throw new Error("Review unavailable");
@@ -65,6 +74,14 @@ export class Workflow {
       if (!["ready", "testing", "blocked"].includes(r.stage)) throw new Error("Review unavailable");
       await this.s.git.close(r.id, r.number, r.head);
     }
+    if (r.escalation)
+      await this.s.notify({
+        notice: "outcome",
+        id: "outcome:" + r.id,
+        sender: r.escalation.requester,
+        subject: r.subject,
+        text: status(choice),
+      });
     await this.save({ ...r, stage: choice });
     return status(choice);
   }
@@ -73,7 +90,7 @@ export class Workflow {
     this.busy.add(id);
     try {
       const r = await this.get(id);
-      if (!r || r.sender !== user || r.head !== head) throw new Error("Stale");
+      if (!r || !this.canReview(r, user) || r.head !== head) throw new Error("Stale");
       return await this.commit(r, choice);
     } finally {
       this.busy.delete(id);
@@ -124,6 +141,7 @@ export class Workflow {
       stage: "testing",
       attempt: mode === "repair" && current ? current.attempt + 1 : 1,
     };
+    if (current?.escalation) r.escalation = current.escalation;
     if (grant) r.grant = grant;
     if (current)
       r.source = current.stage === "testing" ? (current.source ?? current.token) : current.token;
@@ -143,7 +161,10 @@ export class Workflow {
   }
   private async reply(job: Job, id: string, ticket: Ticket) {
     const r = await this.get(id);
-    if (!r || r.sender !== job.sender) return "ignore" as const;
+    if (!r) return "ignore" as const;
+    if (r.escalation?.requester === job.sender)
+      return { text: r.stage === "approve" || r.stage === "reject" ? status(r.stage) : waiting };
+    if (!this.canReview(r, job.sender)) return "ignore" as const;
     if (r.stage === "approve" || r.stage === "reject") return { text: status(r.stage) };
     if (r.stage === "publishing") {
       if (!r.grant || job.token !== r.source || ticket.expires <= Date.now())
@@ -229,6 +250,22 @@ export class Workflow {
     }
     return { text: "Nie udało mi się potwierdzić wyniku. Sprawdź stan zmian przed ponowną próbą." };
   }
+  private async handoff(r: Review) {
+    const { escalation } = r;
+    if (!escalation || !this.canReview(r, this.s.admin) || r.stage !== "ready")
+      return "ignore" as const;
+    const mail = await this.report(r, "");
+    await this.s.notify({
+      notice: "review",
+      id: "review:" + mail.token,
+      sender: this.s.admin,
+      subject: "Do decyzji · " + r.subject,
+      text:
+        mail.text + "\n\nhttps://github.com/" + this.s.repository + "/pull/" + r.number + "/files",
+      token: mail.token,
+    });
+    return { text: escalation.reason + " " + waiting };
+  }
   private async finish(job: Job, r: Review) {
     const { git, inspect, ask } = this.s;
     if (r.stage === "testing") {
@@ -248,6 +285,17 @@ export class Workflow {
         return this.block(r);
       }
       r = { ...r, stage: "ready" };
+      if (check.reason && r.sender !== this.s.admin) {
+        if (!this.s.admin) return this.block(r);
+        r.escalation = { requester: r.sender, reason: check.reason };
+        if (r.grant) r.summary += "\n\nWarunki publikacji do sprawdzenia: " + r.grant.conditions;
+        r.sender = this.s.admin;
+        r.token = random();
+        delete r.source;
+        delete r.grant;
+        await this.save(r);
+        return this.handoff(r);
+      }
       if (!this.interrupted.has(r.id) && (await authorized(r, git, ask).catch(() => false)))
         r.stage = "publishing";
       await this.save(r);
@@ -290,6 +338,7 @@ export class Workflow {
       token: r.token,
       text:
         intro +
+        (r.escalation ? r.escalation.reason + "\n\n" : "") +
         r.summary +
         "\n\nPorównaj zmiany: " +
         this.link(r.id) +
@@ -314,7 +363,9 @@ export class Workflow {
     try {
       if (pending) {
         const r = await this.get(id);
-        if (!r || r.head !== pending.head || r.sender !== job.sender) return "ignore" as const;
+        if (!r || r.head !== pending.head) return "ignore" as const;
+        if (r.escalation?.requester === job.sender) return await this.handoff(r);
+        if (!this.canReview(r, job.sender)) return "ignore" as const;
         return await this.finish(job, r);
       }
       if (ticket) return await this.reply(job, id, ticket);

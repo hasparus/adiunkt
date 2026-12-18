@@ -54,11 +54,14 @@ Configure these variables in `wrangler.jsonc`. Keep `LIVE` set to `no` during se
 ./node_modules/.bin/wrangler secret put GITHUB_APP_PRIVATE_KEY --config wrangler.github.jsonc < /path/to/private-key.pem
 ./node_modules/.bin/wrangler deploy
 ./node_modules/.bin/wrangler secret put SENDERS
+./node_modules/.bin/wrangler secret put ADMIN_EMAIL
 nub run login
 ```
 
 `SENDERS` is a comma-separated list of lowercase email addresses.
 `nub run login` uses Pi's ChatGPT device flow and uploads the session to `PI_LOGIN` on confirmation.
+The live Worker checks OAuth daily at 07:17 UTC and before prompts. Rejected refreshes
+(400, 401 or 403) trigger a login reminder to the administrator, deduplicated by login version.
 Check account permissions for unattended use. Restrict access to Worker secrets and Durable Object
 storage, which holds refresh tokens, email content and repository data.
 
@@ -66,6 +69,17 @@ Bind the Worker to the custom domain at `ORIGIN`. Rate-limit `/auth/*`.
 Route `INBOX` and its plus-addresses to the Worker. Verify that Email Routing preserves the full
 envelope recipient and supplies a single trusted `mx.cloudflare.net` authentication result with
 DKIM and DMARC passes. Reject upstream mail that can inject this header.
+
+## Administrator
+
+Set `ADMIN_EMAIL` to one address in `SENDERS`. Regular changes stay with the requester.
+The administrator takes over the tested PR for site-wide outages, near-total catalog loss,
+irreversible data loss or serious security risks. The requester gets the outcome by email.
+Previous approvals cannot publish an escalated PR. Without an administrator it stays blocked.
+
+Poppy checks for an empty or missing homepage, product route or catalog, and a drop of
+at least 80% in product slug count from a baseline of five or more. Other impacts rely
+on the preview audit. This gate controls publication. PR builds still run before review.
 
 ## Passkeys
 

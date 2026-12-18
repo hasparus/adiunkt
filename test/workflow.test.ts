@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { z } from "zod";
 
+import type { Notice } from "../src/admin.ts";
 import type { Review } from "../src/verification.ts";
 
 import { interpretReply, type Ticket } from "../src/decisions.ts";
@@ -10,7 +11,9 @@ import { Workflow } from "../src/workflow.ts";
 const reportMail = z.object({ token: z.string() });
 const job = { id: "first", sender: "irena@example.org", subject: "UNO", text: "Dodaj UNO" };
 type Hooks = { inspect?: () => Promise<void> };
-function setup() {
+const admin = "owner@example.org";
+function setup(owner = admin) {
+  const notices: Notice[] = [];
   const reviews = new Map<string, Review>(),
     tickets = new Map<string, Ticket>(),
     pending = new Map<string, { id: string; head: string }>();
@@ -19,6 +22,7 @@ function setup() {
     revisions: number[] = [];
   const hooks: Hooks = {};
   const state = {
+    reason: "",
     interpretations: 0,
     repairs: 0,
     waiting: false,
@@ -28,6 +32,11 @@ function setup() {
     verifications: 0,
   };
   const flow = new Workflow({
+    admin: owner,
+    repository: "example/site",
+    notify: async (notice) => {
+      notices.push(notice);
+    },
     origin: "https://example.org",
     storage: {
       review: async (id) => structuredClone(reviews.get(id)),
@@ -73,7 +82,7 @@ function setup() {
         state.repairs--;
         return { status: "repair", feedback: "overflow" };
       }
-      return { status: "passed" };
+      return { status: "passed", reason: state.reason || undefined };
     },
     async ask(input) {
       switch (input.mode) {
@@ -109,7 +118,7 @@ function setup() {
     assert.equal(await flow.handle(reply), "pending");
     return reply;
   }
-  return { flow, state, hooks, tickets, reviews, published, closed, revisions, revise };
+  return { flow, notices, state, hooks, tickets, reviews, published, closed, revisions, revise };
 }
 test("two repairs stay on one PR and send one final report", async () => {
   const { flow, state, revisions } = setup();
@@ -232,4 +241,80 @@ test("the browser limit holds a conditional approval without repairs or publicat
   await assert.rejects(flow.decide(job.id, job.sender, "2", "approve"));
   assert.deepEqual(published, []);
   assert.deepEqual(revisions, [42, 42]);
+});
+
+test("ordinary work stays with the editor, including conditional publication", async () => {
+  const { flow, revise, notices, published } = setup();
+  const reply = await revise();
+  await flow.handle(reply);
+  assert.deepEqual(published, ["2"]);
+  assert.equal(notices.length, 0);
+  await assert.rejects(flow.decide(job.id, admin, "2", "approve"));
+});
+
+test("severe revisions replace the editor grant with one admin review after repairs", async () => {
+  const { flow, state, notices, revise, tickets, published } = setup();
+  const reply = await revise();
+  state.reason = "Utrata danych";
+  state.repairs = 1;
+  assert.equal(await flow.handle(reply), "pending");
+  assert.equal(notices.length, 0);
+  const result = await flow.handle(reply);
+  assert.match(z.object({ text: z.string() }).parse(result).text, /administratora/);
+  assert.equal(z.object({ token: z.string().optional() }).parse(result).token, undefined);
+  assert.equal(state.verifications, 0);
+  assert.deepEqual(published, []);
+  assert.equal(notices.length, 1);
+  const review = notices[0];
+  assert.ok(review?.token);
+  assert.equal(review.sender, admin);
+  assert.match(review.text, /Utrata danych/);
+  assert.match(review.text, /70 zł/);
+  assert.ok(review.text.includes("https://github.com/example/site/pull/42/files"));
+  assert.equal(tickets.get(review.token)?.head, "3");
+  assert.equal(tickets.get(review.token)?.sender, admin);
+  await assert.rejects(flow.decide(job.id, job.sender, "3", "approve"));
+  await assert.rejects(flow.decide(job.id, admin, "2", "approve"));
+  assert.equal(
+    await flow.handle({ ...reply, id: "wrong", text: "Tak", token: review.token }),
+    "ignore",
+  );
+  await flow.handle({ ...reply, id: "old", text: "Tak" });
+  assert.deepEqual(published, []);
+  const approval = { ...job, sender: admin, id: "yes", token: review.token, text: "Tak" };
+  await flow.handle(approval);
+  await flow.handle(approval);
+  assert.deepEqual(published, ["3"]);
+  assert.deepEqual(
+    notices.map((n) => [n.notice, n.sender]),
+    [
+      ["review", admin],
+      ["outcome", job.sender],
+    ],
+  );
+  assert.equal(notices[1]?.token, undefined);
+});
+
+test("admin can decline on the web without a second approval or repeated notices", async () => {
+  const { flow, state, notices, closed } = setup();
+  state.reason = "Utrata danych";
+  await flow.handle(job);
+  await flow.handle(job);
+  await assert.rejects(flow.decide(job.id, job.sender, "1", "reject"));
+  await flow.decide(job.id, admin, "1", "reject");
+  await flow.decide(job.id, admin, "1", "reject");
+  assert.deepEqual(closed, ["1"]);
+  assert.equal(notices.length, 2);
+  assert.equal(notices[1]?.sender, job.sender);
+});
+
+test("no admin means severe changes remain blocked", async () => {
+  const { flow, state, notices, published } = setup("");
+  state.reason = "Utrata danych";
+  await flow.handle(job);
+  await flow.handle(job);
+  assert.equal((await flow.get(job.id))?.stage, "blocked");
+  await assert.rejects(flow.decide(job.id, job.sender, "1", "approve"));
+  assert.equal(notices.length, 0);
+  assert.deepEqual(published, []);
 });

@@ -47,6 +47,7 @@
       }
     ]
   },
+  "triggers": { "crons": ["17 7 * * *"] },
   "vars": {
     "LIVE": "no",
     "REPOSITORY": "hasparus/iramako",

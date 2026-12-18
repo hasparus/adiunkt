@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Decision, Interpret } from "./decisions.ts";
 import type { github } from "./github.ts";
 
+import { escalationReason, impact } from "./admin.ts";
 import { capturePair, passed, shotKey } from "./shots.ts";
 
 export type Grant = { from: string; message: string; conditions: string; expires: number };
@@ -24,6 +25,7 @@ export type Review = {
   attempt: number;
   context?: string;
   grant?: Grant;
+  escalation?: { requester: string; reason: string };
   source?: string;
   browserLimit?: boolean;
   stage: "publishing" | "testing" | "ready" | "blocked" | Decision;
@@ -65,20 +67,22 @@ export async function inspectReview(
     before.metrics.redirected
   )
     return { status: "pending" } as const;
-  const verdict = z.strictObject({ pass: z.boolean(), feedback: z.string().max(2500) }).parse(
-    await audit(
-      {
-        mode: "audit",
-        request: r.request,
-        summary: r.summary,
-        diff: await git.diff(r.base, r.head).catch(() => null),
-        before: before.metrics,
-        after: after.metrics,
-      },
-      before.jpeg,
-      after.jpeg,
-    ),
-  );
+  const verdict = z
+    .strictObject({ pass: z.boolean(), impact, feedback: z.string().max(2500) })
+    .parse(
+      await audit(
+        {
+          mode: "audit",
+          request: r.request,
+          summary: r.summary,
+          diff: await git.diff(r.base, r.head).catch(() => null),
+          before: before.metrics,
+          after: after.metrics,
+        },
+        before.jpeg,
+        after.jpeg,
+      ),
+    );
   if (!passed(after.metrics, verdict.pass))
     return {
       status: "repair",
@@ -95,7 +99,16 @@ export async function inspectReview(
       ),
     ),
   );
-  return { status: "passed" } as const;
+  const [beforeCatalog, afterCatalog, homepage, products] = await Promise.all([
+    git.read(r.base, "src/data/products.ts"),
+    git.read(r.head, "src/data/products.ts"),
+    git.read(r.head, "src/pages/index.astro"),
+    git.read(r.head, "src/pages/produkty/[slug].astro"),
+  ]);
+  return {
+    status: "passed",
+    reason: escalationReason(verdict.impact, beforeCatalog, afterCatalog, homepage, products),
+  } as const;
 }
 export async function authorized(r: Review, git: Pick<Git, "diff">, ask: Interpret) {
   const { grant } = r;
