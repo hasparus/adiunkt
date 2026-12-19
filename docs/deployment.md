@@ -181,7 +181,10 @@ Review CI and merge on GitHub. Each mailbox can enable local inspection independ
 
 ## Task history
 
-New threads receive a private link to `/tasks/{agent}`. Links expire after 30 days.
+The queue sends a receipt for each accepted message before calling the model.
+A failed send retries with the job. The journal stores outbound message IDs for
+delivery checks in Cloudflare. Direct replies include a private link to
+`/tasks/{agent}`. Links expire after 30 days.
 Anyone with a link can see that sender’s board. Moving cards changes the layout until
 the next status change. Approval still requires a passkey or an authenticated email.
 

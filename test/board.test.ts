@@ -76,8 +76,9 @@ test("a new thread gets one receipt and a private, sender-scoped board", async (
     id: other,
     subject: "Another sender",
     sender: "two@example.org",
-    threadReply: true,
   });
+  await tasks.acknowledge(job);
+  await tasks.acknowledge(job);
   assert.equal(mails.length, 1);
   assert.deepEqual(queue, [job.id, other]);
   const key = mails[0]?.text?.split("#")[1]?.slice(0, 48);
@@ -125,13 +126,19 @@ test("queue failure permits retries and receipt failure does not duplicate work"
   };
   await assert.rejects(tasks.accept(job));
   env.JOBS.send = send;
+  const mail = env.EMAIL.send;
   env.EMAIL.send = async () => {
     throw new Error("offline");
   };
   await tasks.accept(job);
   await tasks.accept(job);
   assert.deepEqual(queue, [job.id]);
+  await assert.rejects(tasks.acknowledge(job));
   assert.deepEqual(entries.at(-1), { kind: "receipt", sent: false });
+  env.EMAIL.send = mail;
+  await tasks.acknowledge(job);
+  await tasks.acknowledge(job);
+  assert.deepEqual(entries.at(-1), { kind: "receipt", sent: true, messageId: "out-1@example.org" });
 });
 test("session exports preserve ordering and isolate tasks without leaking access links", async () => {
   const db = new DatabaseSync(":memory:");
@@ -157,6 +164,7 @@ test("an agent has one Unicode emoji on its board and outgoing mail", async () =
   assert.throws(() => tasks.avatar("🌺🌺"));
   tasks.avatar("👩🏽‍💻");
   await tasks.accept(job);
+  await tasks.acknowledge(job);
   assert.deepEqual(mails[0]?.from, { name: "👩🏽‍💻 poppy", email: "poppy@example.org" });
   const page = await (await tasks.page(new Request(url))).text();
   assert.match(page, /👩🏽‍💻 poppy/);
@@ -194,6 +202,7 @@ test("reply all threads guests into receipts and responses without private crede
   ]);
   assert.ok(group);
   await tasks.accept(group);
+  await tasks.acknowledge(group);
   await tasks.send(group, "Re: produkt", "Gotowe", [], token);
   assert.equal(mails.length, 2);
   for (const mail of mails) {
@@ -253,7 +262,6 @@ test("thread history requires prior participation and grants no review authority
     sender: "two@example.org",
     references: [job.messageId],
     parent: job.messageId,
-    threadReply: true,
   };
   await tasks.accept(reply);
   assert.ok(jobs.at(-1)?.context?.includes(job.text));

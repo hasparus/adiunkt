@@ -122,6 +122,7 @@ export function board(
       ...(files.length > 0 && { attachments: files }),
     });
     thread.remember(job, result?.messageId, body, token);
+    return result?.messageId;
   }
   async function accept(input: Job) {
     const job = thread.resolve(input);
@@ -152,18 +153,27 @@ export function board(
       throw error;
     }
     thread.remember(job, job.messageId);
-    if (job.threadReply) return;
+  }
+  async function acknowledge(job: Job, task = job.id) {
+    const key = "receipt:" + job.id;
+    if (kv.get(key)) return;
     try {
-      await send(
+      const messageId = await send(
         job,
-        "Re: " + (job.subject || "Zadanie").replaceAll(/[\r\n]/g, " ").slice(0, 150),
+        "Re: " +
+          (job.subject || "Zadanie")
+            .replace(/^(Re: )+/i, "")
+            .replaceAll(/[\r\n]/g, " ")
+            .slice(0, 150),
         "Mam Twoją wiadomość. Dam znać, kiedy skończę.",
       );
-      record(job.id, { kind: "receipt", sent: true });
+      kv.put(key, true);
+      record(task, { kind: "receipt", sent: true, messageId });
       event(agent, "receipt_sent", job.id);
-    } catch {
-      record(job.id, { kind: "receipt", sent: false });
+    } catch (error) {
+      record(task, { kind: "receipt", sent: false });
       event(agent, "receipt_failed", job.id);
+      throw error;
     }
   }
   function update(id: string, stage: Stage, pr?: number, run?: { ms: number; usage: Usage }) {
@@ -254,5 +264,5 @@ export function board(
       .sort((a, b) => (a.rank ?? -1) - (b.rank ?? -1) || b.updated - a.updated);
     return boardPage(agent, cards, env.REPOSITORY, avatar(), admin, await website?.());
   }
-  return { send, mail, accept, update, page, avatar };
+  return { send, mail, accept, acknowledge, update, page, avatar };
 }

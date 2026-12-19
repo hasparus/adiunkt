@@ -10,7 +10,6 @@ export type Job = {
   references?: string[];
   parent?: string;
   context?: string;
-  threadReply?: boolean;
   messageId?: string;
   token?: string;
   id: string;
@@ -88,7 +87,6 @@ export async function receive(
     messageId: msg.messageId,
     ...(cc.length > 0 && { cc }),
     ...ancestry(values("in-reply-to"), values("references")),
-    threadReply: values("in-reply-to").length > 0 || values("references").length > 0,
     sender,
     subject: msg.subject?.slice(0, 300) ?? "",
     text:

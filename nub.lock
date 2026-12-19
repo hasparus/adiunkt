@@ -108,6 +108,9 @@ importers:
       eslint-plugin-sonarjs:
         specifier: 4.2.3
         version: 4.2.3(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))
+      miniflare:
+        specifier: 5.20261216.0
+        version: 5.20261216.0(@types/node@26.6.12)
       oxfmt:
         specifier: 0.83.0
         version: 0.83.0
