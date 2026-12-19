@@ -6,3 +6,4 @@ dist/
 .devices.json
 .cloudflare/
 sandbox/deps/
+test/Program_TTrace_*.tla

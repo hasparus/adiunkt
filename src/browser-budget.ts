@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-const windowMs = 32 * 86_400_000;
+import { reserveSlot } from "./budget.ts";
+
 const hourlyCents = 9;
 const budgetCents = 500;
 const reservedMinutes = 3;
@@ -22,10 +23,8 @@ export function reserveContainer(ledger: Ledger, now = Date.now()) {
 
 function reserve(ledger: Ledger, key: string, limit: number, now: number) {
   const stored = ledger.get(key);
-  const recent =
-    stored === undefined ? [] : timestamps.parse(stored).filter((time) => time > now - windowMs);
-  if (recent.length >= limit) return false;
-  recent.push(now);
+  const recent = reserveSlot(stored === undefined ? [] : timestamps.parse(stored), limit, now);
+  if (!recent) return false;
   ledger.put(key, recent);
   return true;
 }

@@ -2,14 +2,14 @@ import type { BrowserWorker } from "@cloudflare/puppeteer";
 
 import { z } from "zod";
 
-import type { Decision, Interpret } from "./decisions.ts";
+import type { Interpret } from "./decisions.ts";
 import type { github } from "./github.ts";
 import type { Media } from "./media.ts";
 
 import { escalationReason, impact } from "./admin.ts";
+import { activeGrant, type Grant, type Stage } from "./review-policy.ts";
 import { capturePair, desktop, passed, shotKey } from "./shots.ts";
 
-export type Grant = { from: string; message: string; conditions: string; expires: number };
 export type Review = {
   id: string;
   number: number;
@@ -31,7 +31,7 @@ export type Review = {
   source?: string;
   browserLimit?: boolean;
   checksFailed?: boolean;
-  stage: "publishing" | "testing" | "ready" | "blocked" | Decision;
+  stage: Stage;
 };
 export type CheckInput = {
   mode: "audit";
@@ -144,8 +144,7 @@ export async function inspectReview(
 }
 export async function authorized(r: Review, git: Pick<Git, "diff">, ask: Interpret) {
   const { grant } = r;
-  if (!grant || r.stage !== "ready" || grant.expires <= Date.now() || r.head === grant.from)
-    return false;
+  if (!grant || r.stage !== "ready" || !activeGrant(grant, r.head, Date.now())) return false;
   const diff = await git.diff(grant.from, r.head);
   if (!diff) return false;
   const result = await ask({
