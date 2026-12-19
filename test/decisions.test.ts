@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { sessions, digest, random } from "../src/auth.ts";
 import { interpretReply, incoming, replyAddress, validTicket } from "../src/decisions.ts";
-import { receive } from "../src/poppy.ts";
+import { receive } from "../src/project.ts";
 import { renderReview } from "../src/review.ts";
 import { captureUrl, passed, picture } from "../src/shots.ts";
 const sender = "irena@example.net",
@@ -131,7 +131,7 @@ test("a small existing mobile overflow cannot trigger a repair by itself", () =>
   assert.ok(!passed(wide, true, undefined, wide));
 });
 const req = (token: string) =>
-  new Request("https://example.org", { headers: { cookie: "__Host-poppy=" + token } });
+  new Request("https://example.org", { headers: { cookie: "__Host-adiunkt=" + token } });
 test("multiple sessions, revocation and expiry are checked on each request", async () => {
   const storage = new Map<
     string,
@@ -156,11 +156,11 @@ test("review header identifies the configured agent and escapes its name", async
   const state = { signedIn: true } as const;
   assert.match(
     await (await renderReview(state)).text(),
-    /<header><a href="\/tasks\/poppy">adiunkt<\/a><form/,
+    /<header><a href="\/tasks\/adiunkt">adiunkt<\/a><form/,
   );
   assert.match(
-    await (await renderReview(state, "Adiunkt & Co")).text(),
-    /<header><a href="\/tasks\/poppy">Adiunkt &amp; Co<\/a><form/,
+    await (await renderReview(state, "Adiunkt & Co", "agency")).text(),
+    /<header><a href="\/tasks\/agency">Adiunkt &amp; Co<\/a><form/,
   );
 });
 

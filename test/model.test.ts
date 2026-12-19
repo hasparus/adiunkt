@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { budget } from "../src/deepseek.ts";
 import { meter, usage } from "../src/meter.ts";
 import { enabled, inference } from "../src/model.ts";
 
@@ -81,12 +82,15 @@ const input = {
 
 test("Flash charges peak rates for images and reasoning across concurrent calls", async (t) => {
   const ledger = new Map<string, number>();
-  const { models, model } = inference(flash, {
-    get: ledger.get.bind(ledger),
-    put: (key, value) => {
-      ledger.set(key, value);
-    },
-  });
+  const { models, model } = inference(
+    flash,
+    budget({
+      get: ledger.get.bind(ledger),
+      put: (key, value) => {
+        ledger.set(key, value);
+      },
+    }),
+  );
   assert.equal(enabled({ ...flash, DEEPSEEK_API_KEY: "" }), false);
   const requests: Request[] = [];
   t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -125,12 +129,15 @@ test("Flash charges peak rates for images and reasoning across concurrent calls"
 
 test("incomplete Flash calls keep their reservations and cannot exhaust the prepaid balance", async (t) => {
   const ledger = new Map<string, number>();
-  const { models, model } = inference(flash, {
-    get: ledger.get.bind(ledger),
-    put: (key, value) => {
-      ledger.set(key, value);
-    },
-  });
+  const { models, model } = inference(
+    flash,
+    budget({
+      get: ledger.get.bind(ledger),
+      put: (key, value) => {
+        ledger.set(key, value);
+      },
+    }),
+  );
   const transport = t.mock.method(
     globalThis,
     "fetch",

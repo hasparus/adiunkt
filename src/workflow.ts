@@ -2,6 +2,7 @@ import type { Notice } from "./admin.ts";
 import type { github } from "./github.ts";
 
 import { random } from "./auth.ts";
+import { askUser, questions, retry } from "./conversation.ts";
 import {
   interpretReply,
   type Interpret,
@@ -10,12 +11,14 @@ import {
   type Decision,
 } from "./decisions.ts";
 import { mediaFor } from "./media.ts";
-import { answer, type Job } from "./poppy.ts";
+import { answer, type Job } from "./project.ts";
 import { canReview, resume, decisionEffect, activeGrant, type Grant } from "./review-policy.ts";
 import { authorized, inspectReview, type Review } from "./verification.ts";
 
 type Pending = { id: string; head: string };
 type Service = {
+  agent?: string;
+  prOnly?: boolean;
   storage: {
     review: (id: string) => Promise<Review | undefined>;
     ticket: (token: string) => Promise<Ticket | undefined>;
@@ -23,7 +26,10 @@ type Service = {
     save: (review: Review, job?: string) => Promise<void>;
     issue: (token: string, ticket: Ticket) => Promise<void>;
   };
-  git: Pick<ReturnType<typeof github>, "diff" | "snapshot" | "propose" | "publish" | "close">;
+  git: Pick<
+    ReturnType<typeof github>,
+    "diff" | "snapshot" | "propose" | "publish" | "close" | "disposition"
+  >;
   ask: Interpret;
   local?: boolean;
   inspect: (r: Review) => ReturnType<typeof inspectReview>;
@@ -43,11 +49,12 @@ const waiting = "Propozycja czeka na decyzję administratora. Dam znać, gdy zap
 const week = 604_800_000;
 const status = (decision: Decision) =>
   decision === "approve"
-    ? "Zmiany zatwierdzone. Aktualizacja iramako.pl może potrwać kilka minut."
+    ? "Zmiany zatwierdzone. Aktualizacja strony może potrwać kilka minut."
     : "Odrzuciłam propozycję. Strona pozostaje bez zmian.";
 export const browserLimitMessage =
   "Wyczerpałam limit testów w przeglądarce. Zmiany są zapisane, ale nie zostały opublikowane.";
-const problem = "Nie udało mi się potwierdzić poprawności zmian. Nie zostały opublikowane.";
+const problem = "nie udało się zakończyć kontroli zmian przed upływem czasu.";
+const maxAttempts = 5;
 export class Workflow {
   constructor(services: Service) {
     this.s = services;
@@ -56,7 +63,7 @@ export class Workflow {
   private readonly interrupted = new Set<string>();
   private readonly busy = new Set<string>();
   private link(id: string) {
-    return this.s.origin + "/?id=" + id;
+    return this.s.origin + "/?id=" + id + (this.s.agent ? "&inbox=" + this.s.agent : "");
   }
   async get(id: string) {
     return this.s.storage.review(id);
@@ -65,7 +72,7 @@ export class Workflow {
     await this.s.storage.save(r);
   }
   canReview(r: Review, user: string) {
-    return canReview(r, user, this.s.admin);
+    return !this.s.prOnly && canReview(r, user, this.s.admin);
   }
   private async commit(r: Review, choice: Decision) {
     if (!this.canReview(r, r.sender)) throw new Error("Review unavailable");
@@ -99,32 +106,47 @@ export class Workflow {
   private async plan(job: Job, work: Work) {
     const { current, request, mode, grant } = work;
     const snapshot = await this.s.git.snapshot(current?.head);
-    const plan = answer.parse(
-      await this.s.ask(
-        {
-          mode,
-          subject: job.subject,
-          text: request,
-          previous: current?.summary ?? job.context,
-          base: snapshot.base,
-          paths: snapshot.paths,
-        },
-        job.id,
-      ),
+    const scope = this.s.agent ? this.s.agent + ":" + job.id : job.id;
+    const output = await this.s.ask(
+      {
+        mode,
+        subject: job.subject,
+        text: request,
+        previous: current
+          ? [current.request, current.summary, current.context, current.blocker, current.questions]
+              .filter(Boolean)
+              .join("\n")
+          : job.context,
+        base: snapshot.base,
+        paths: snapshot.paths,
+      },
+      scope,
     );
-    const evidence = this.s.local ? { media: mediaFor(job.id, plan.attachments) } : {};
+    const clarification = askUser.safeParse(output);
+    if (clarification.success) {
+      const text = questions(clarification.data.ask_user);
+      if (!current) return { text, waiting: true };
+      const context = [current.context, mode === "repair" ? current.request : request]
+        .filter(Boolean)
+        .join("\n")
+        .slice(-16000);
+      return this.block({ ...current, context, questions: text, token: random() });
+    }
+    const plan = answer.parse(output);
+    const evidence = this.s.local ? { media: mediaFor(scope, plan.attachments) } : {};
     if (mode === "question" || plan.changes.length === 0) {
       if (current && mode !== "repair")
         await this.save({ ...current, context: (request + "\n" + plan.message).slice(0, 6000) });
       return { text: plan.message, ...evidence };
     }
-    const id = current?.id ?? job.id;
+    const id = current?.id ?? job.task ?? job.id;
     const pr = await this.s.git.propose(
       id,
       snapshot.base,
       snapshot.tree,
       plan.changes,
       current?.number,
+      plan.pullRequest,
     );
     const r: Review = {
       ...pr,
@@ -137,7 +159,16 @@ export class Workflow {
       request:
         mode === "repair" && current
           ? current.request
-          : [current?.request, request].filter(Boolean).join("\n").slice(-16_000),
+          : [
+              current?.request,
+              current?.context,
+              current?.questions,
+              job.task ? job.context : undefined,
+              request,
+            ]
+              .filter(Boolean)
+              .join("\n")
+              .slice(-16_000),
       summary: plan.message,
       report: plan.report ?? "",
       route: plan.route ?? current?.route ?? "/",
@@ -153,18 +184,17 @@ export class Workflow {
     return "pending" as const;
   }
   private async stale(r: Review) {
-    if (r.stage === "ready")
-      return this.report(r, "To wcześniejsza wiadomość. Aktualna propozycja:\n\n");
-    if (r.stage === "blocked")
+    if (r.stage === "ready") return this.report(r, "aktualna propozycja:\n\n");
+    if (r.stage === "blocked") {
+      const reason = r.browserLimit
+        ? browserLimitMessage
+        : (r.blocker ?? (r.checksFailed ? "nie przeszły testy lub wdrożenie podglądu." : problem));
       return this.report(
         r,
-        r.browserLimit
-          ? browserLimitMessage
-          : r.checksFailed
-            ? "Nie powiodły się testy lub wdrożenie podglądu. Niczego nie opublikowałam."
-            : problem,
+        r.questions ?? reason + "\n\nzmiany nie zostały opublikowane. " + retry,
         true,
       );
+    }
     return { text: "Sprawdź stan zmian: " + this.link(r.id) };
   }
   private async reply(job: Job, id: string, ticket: Ticket) {
@@ -189,12 +219,24 @@ export class Workflow {
       await this.save(r);
     }
     if (!job.text) return { text: "Prześlij proszę odpowiedź w zwykłym tekście bez załączników." };
+    if (r.stage === "blocked" && r.questions) {
+      return this.plan(job, { mode: "task", current: r, request: job.text });
+    }
     const intent = await interpretReply(
       job.subject,
       job.text,
-      [r.subject, r.summary, r.context].filter(Boolean).join("\n"),
+      [r.subject, r.summary, r.context, r.blocker].filter(Boolean).join("\n"),
       this.s.ask,
     );
+    if (r.stage === "blocked" && intent.kind === "revise") {
+      const result = await this.plan(job, {
+        mode: "task",
+        current: r,
+        request: intent.request || job.text,
+      });
+      if (result === "pending" || "token" in result) return result;
+      return this.recheck(r, job.id);
+    }
     if (r.stage !== "ready" && intent.kind === "decide" && intent.choice === "approve")
       return { text: "Publikacja wstrzymana. Sprawdź stan zmian: " + this.link(id) };
     switch (intent.kind) {
@@ -233,18 +275,20 @@ export class Workflow {
     }
   }
   private async block(r: Review) {
-    const blocked = { ...r, stage: "blocked" } as const;
+    const blocked: Review = { ...r, stage: "blocked" };
+    delete blocked.grant;
     await this.save(blocked);
     return this.stale(blocked);
   }
-  async timeout(job: Job) {
+  async timeout(job: Job, reason?: string) {
     const pending = await this.s.storage.pending(job.id);
     if (pending && !this.busy.has(pending.id)) {
       this.busy.add(pending.id);
       try {
         const r = await this.get(pending.id);
         if (r?.sender !== job.sender) return { text: problem };
-        if (r.head === pending.head && r.stage === "testing") return await this.block(r);
+        if (r.head === pending.head && r.stage === "testing")
+          return await this.block({ ...r, blocker: reason ?? r.blocker ?? problem });
         if (r.head === pending.head && r.stage === "publishing") {
           await this.save({ ...r, stage: "blocked" });
           return {
@@ -256,13 +300,14 @@ export class Workflow {
         this.interrupted.delete(pending.id);
       }
     }
-    return { text: "Nie udało mi się potwierdzić wyniku. Sprawdź stan zmian przed ponowną próbą." };
+    return { text: (reason ?? problem) + "\n\n" + retry, failed: true };
   }
   private async handoff(r: Review) {
     const { escalation } = r;
     if (!escalation || !this.canReview(r, this.s.admin) || r.stage !== "ready")
       return "ignore" as const;
     const mail = await this.report(r, "");
+    if (!mail.token) throw new Error("Missing review ticket");
     await this.s.notify({
       notice: "review",
       id: "review:" + mail.token,
@@ -282,20 +327,37 @@ export class Workflow {
       if (check.status === "pending") return "pending" as const;
       if (check.status === "budget") return this.block({ ...r, browserLimit: true });
       if (check.status === "repair") {
-        if (r.attempt < 3) {
+        const blocker =
+          ("reason" in check ? check.reason : check.feedback).trim().slice(0, 500) ||
+          "podgląd nie potwierdził oczekiwanego efektu.";
+        r.blocker = blocker;
+        await this.save(r);
+        if (r.attempt < maxAttempts) {
           const next = await this.plan(job, {
             current: r,
             mode: "repair",
             request: r.request + "\nTest feedback: " + check.feedback,
             grant: r.grant,
           });
-          if (next === "pending") return next;
+          if (next === "pending" || "token" in next || "waiting" in next) return next;
+          await this.save({ ...r, attempt: r.attempt + 1, blocker });
+          return "pending" as const;
         }
         return this.block("checksFailed" in check ? { ...r, checksFailed: true } : r);
       }
       r = { ...r, stage: "ready" };
+      if (this.s.prOnly) {
+        if ("noChecks" in check && check.noChecks)
+          r.summary += "\n\ngithub nie zgłosił automatycznych kontroli.";
+        await this.save(r);
+        return this.report(r, "");
+      }
       if (check.reason && r.sender !== this.s.admin) {
-        if (!this.s.admin) return this.block(r);
+        if (!this.s.admin)
+          return this.block({
+            ...r,
+            blocker: check.reason + " brakuje administratora, który może zatwierdzić tę zmianę.",
+          });
         r.escalation = { requester: r.sender, reason: check.reason };
         if (r.grant) r.summary += "\n\nWarunki publikacji do sprawdzenia: " + r.grant.conditions;
         r.sender = this.s.admin;
@@ -327,6 +389,19 @@ export class Workflow {
     );
   }
   private async report(r: Review, intro: string, blocked = false) {
+    if (this.s.prOnly) {
+      if (blocked)
+        return { text: intro.trim(), waiting: Boolean(r.questions), failed: !r.questions };
+      return {
+        text:
+          r.summary +
+          "\n\npropozycja do sprawdzenia na githubie:\nhttps://github.com/" +
+          this.s.repository +
+          "/pull/" +
+          r.number,
+        ...(r.media && { media: r.media }),
+      };
+    }
     const { storage } = this.s;
     const ticket = await storage.ticket(r.token);
     if (!ticket || !validTicket(ticket, r.sender, r.head, Date.now())) {
@@ -345,12 +420,8 @@ export class Workflow {
       return {
         subject: r.subject,
         token: r.token,
-        text:
-          intro.trim() +
-          "\n\nZmiany: https://github.com/" +
-          this.s.repository +
-          "/pull/" +
-          r.number,
+        text: intro.trim(),
+        waiting: Boolean(r.questions),
       };
     return {
       subject: r.subject,
@@ -365,12 +436,43 @@ export class Workflow {
         "\n\nMożesz też odpowiedzieć na tę wiadomość. Napisz, czy opublikować zmiany lub co poprawić.",
     };
   }
+  private async recheck(r: Review, message: string) {
+    const again: Review = { ...r, stage: "testing", attempt: 1, token: random() };
+    delete again.browserLimit;
+    delete again.blocker;
+    delete again.checksFailed;
+    delete again.grant;
+    await this.s.storage.save(again, message);
+    return "pending" as const;
+  }
+  private async followUp(job: Job, current: Review) {
+    if (current.escalation?.requester === job.sender) return { text: waiting };
+    if (current.sender !== job.sender) return "ignore" as const;
+    if (job.duplicate) {
+      const state = await this.s.git.disposition(current.id, current.number, current.head);
+      if (state !== "open") {
+        await this.save({ ...current, stage: state });
+        return {
+          text:
+            state === "approve"
+              ? "zmiany są już połączone z główną gałęzią."
+              : "propozycja została zamknięta bez publikacji.",
+        };
+      }
+      if (current.stage === "blocked" && !current.questions) return this.recheck(current, job.id);
+      if (current.stage === "testing" || current.stage === "publishing")
+        return { text: "wciąż sprawdzam tę propozycję. dam znać w pierwotnym wątku." };
+    }
+    if (this.s.prOnly && current.stage === "blocked" && !job.duplicate && job.text)
+      return this.plan(job, { mode: "task", current, request: job.text });
+    return this.stale(current);
+  }
   async handle(job: Job) {
     const { storage } = this.s;
     const pending = await storage.pending(job.id);
     const ticket = job.token ? await storage.ticket(job.token) : undefined;
-    if (job.token && ticket?.sender !== job.sender) return "ignore" as const;
-    const id = pending?.id ?? ticket?.id ?? job.id;
+    if (job.token && (this.s.prOnly || ticket?.sender !== job.sender)) return "ignore" as const;
+    const id = pending?.id ?? ticket?.id ?? job.task ?? job.id;
     if (this.busy.has(id)) {
       if (ticket && !pending && ticket.expires > Date.now()) {
         const r = await this.get(id);
@@ -390,6 +492,12 @@ export class Workflow {
         return await this.finish(job, r);
       }
       if (ticket) return await this.reply(job, id, ticket);
+      if (job.task) {
+        const current = await this.get(id);
+        if (current) return await this.followUp(job, current);
+        if (job.duplicate)
+          return { text: "pracuję już nad tym zadaniem. dam znać w pierwotnym wątku." };
+      }
       if (!job.text)
         return { text: "Prześlij proszę wiadomość tekstową do 12 000 znaków, bez załączników." };
       return await this.plan(job, { mode: "task", request: job.text });

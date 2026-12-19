@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
 import type { github } from "./github.ts";
-import type { Change } from "./poppy.ts";
+import type { Change } from "./project.ts";
 
 import { webSettings } from "../sandbox/protocol.ts";
 import { digest } from "./auth.ts";
@@ -27,10 +27,9 @@ export function previewTool(
   id: string,
   git: Pick<ReturnType<typeof github>, "read">,
   token: () => Promise<string>,
-  site = false,
 ) {
   const inspect: Inspect = async (base, query) => {
-    const files = await overlay(git, base, query, site);
+    const files = await overlay(git, base, query);
     if (!(await env.DevServer.getByName("budget").reserve()))
       throw new Error("Mailbox inspection budget exhausted");
     const source = await archive(env.REPOSITORY, base, await token());

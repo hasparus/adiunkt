@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { plan } from "../src/draft.ts";
 import { attachments, mediaFor } from "../src/media.ts";
 import { archive, inspection, overlay, readCapture, verifyCaptures } from "../src/preview.ts";
 import { renderReview } from "../src/review.ts";
@@ -42,56 +41,22 @@ const result = {
 };
 
 test("a draft can inspect an edit, receive pixels and measurements, and send only a recording", async () => {
-  let turn = 0;
-  const proposal = await plan(
-    job,
-    git,
-    async (input, image) => {
-      turn++;
-      if (turn === 1) return JSON.stringify({ read: [path] });
-      if (turn === 2)
-        return JSON.stringify({
-          inspect: { route: "/search?q=link", selector: "a", video: true, changes: [edit] },
-        });
-      assert.equal(image, result.jpeg);
-      assert.match(input, /119\.25/);
-      assert.match(input, /1\.webm/);
-      return JSON.stringify({ message: "Done", changes: [edit], attachments: [clip] });
-    },
-    async (revision, query) => {
-      assert.equal(query.video, true);
-      assert.deepEqual(await overlay(git, revision, query, false), {
-        [path]: "a { padding: 4px }",
-      });
-      return result;
-    },
-  );
-  const files = await attachments(
-    mediaFor(job.id, proposal.result.attachments),
-    async (scope, id) => {
-      assert.equal(scope, job.id);
-      assert.equal(id, clip.id);
-      return new ArrayBuffer(4);
-    },
-  );
+  assert.deepEqual(await overlay(git, base, inspection.parse({ changes: [edit] })), {
+    [path]: "a { padding: 4px }",
+  });
+  const files = await attachments(mediaFor(job.id, [clip]), async (scope, id) => {
+    assert.equal(scope, job.id);
+    assert.equal(id, clip.id);
+    return new ArrayBuffer(4);
+  });
   assert.equal(files.length, 1);
   assert.equal(files[0]?.type, "video/webm");
   assert.throws(() => mediaFor(job.id, [clip, clip]));
 });
 
 test("questions and nonvisual edits can skip the browser", async () => {
-  for (const changes of [[], [edit]]) {
-    let turn = 0;
-    const { result } = await plan(
-      job,
-      git,
-      async () => JSON.stringify(turn++ ? { message: "Done", changes } : { read: [path] }),
-      async () => assert.fail("Unexpected inspection"),
-    );
-    assert.deepEqual(result.changes, changes);
-    verifyCaptures([], base, "proposal", []);
-    assert.deepEqual(await attachments(mediaFor(job.id), async () => assert.fail()), []);
-  }
+  verifyCaptures([], base, "proposal", []);
+  assert.deepEqual(await attachments(mediaFor(job.id), async () => assert.fail()), []);
 });
 
 test("a trial capture cannot describe a different draft or revision", () => {
@@ -126,7 +91,7 @@ test("browser requests are local and cannot modify the launch profile", async ()
   assert.throws(() => inspection.parse({ command: ["test"] }));
   for (const name of ["src/../other.css", ".env", "package.json", "bun.lock"]) {
     await assert.rejects(
-      overlay(git, base, inspection.parse({ changes: [{ ...edit, path: name }] }), true),
+      overlay(git, base, inspection.parse({ changes: [{ ...edit, path: name }] })),
       /Unsupported/,
     );
   }

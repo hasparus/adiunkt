@@ -126,6 +126,9 @@ importers:
       react-doctor:
         specifier: 0.9.23
         version: 0.9.23(@opentelemetry/core@2.12.0(@opentelemetry/api@1.9.1))(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(oxlint-tsgolint@7.0.2007)(react@19.3.1)(supports-color@10.2.2)
+      tailwindcss:
+        specifier: '4'
+        version: 4.3.5
       tla:
         specifier: 0.0.22
         version: 0.0.22

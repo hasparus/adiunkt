@@ -181,18 +181,33 @@ ${icon("footer a[target]", ViewIcon)}
 ${icon("button[value=approve]", Tick02Icon)}
 `;
 
-function comparison(h: Html.H<never>, id: string, head: string, media?: Attachment[]) {
+function comparison(
+  h: Html.H<never>,
+  id: string,
+  head: string,
+  inbox: string,
+  media?: Attachment[],
+) {
   const file = (name: string) =>
     "/media?id=" +
     encodeURIComponent(id) +
     "&v=" +
     encodeURIComponent(head) +
     "&file=" +
-    encodeURIComponent(name);
+    encodeURIComponent(name) +
+    "&inbox=" +
+    inbox;
   function shot(side: string, label: string) {
     const url = media
       ? file(side)
-      : "/" + side + "?id=" + encodeURIComponent(id) + "&v=" + encodeURIComponent(head);
+      : "/" +
+        side +
+        "?id=" +
+        encodeURIComponent(id) +
+        "&v=" +
+        encodeURIComponent(head) +
+        "&inbox=" +
+        inbox;
     return h.a
       .attr("href", url)
       .attr("target", "_blank")
@@ -237,16 +252,16 @@ function decision(h: Html.H<never>, head: string, choice: "approve" | "reject", 
   );
 }
 
-function view(h: Html.H<never>, state: State, agent: string) {
+function view(h: Html.H<never>, state: State, agent: string, inbox: string) {
   const logout = h.form
     .attr("action", "/logout")
     .attr("method", "post")
     .children(h.button.attr("title", "Wyloguj się").attr("aria-label", "Wyloguj się"));
-  const header = h.header(h.a.attr("href", "/tasks/poppy").children(agent), logout);
+  const header = h.header(h.a.attr("href", "/tasks/" + inbox).children(agent), logout);
   if ("signedIn" in state)
     return h.main(
       header,
-      h.h1(h.a.attr("href", "/tasks/poppy").children("Twoje zadania")),
+      h.h1(h.a.attr("href", "/tasks/" + inbox).children("tablica zadań")),
       h.p("Otwórz link z wiadomości, aby zobaczyć zmiany."),
     );
   if ("rejected" in state)
@@ -284,7 +299,7 @@ function view(h: Html.H<never>, state: State, agent: string) {
         header,
         title,
         state.summary ? h.p(state.summary) : "",
-        state.id ? comparison(h, state.id, state.head, state.media) : "",
+        state.id ? comparison(h, state.id, state.head, inbox, state.media) : "",
         state.report?.trim() ? h.article(...markdown(h, state.report)) : "",
       ),
     h.footer(
@@ -337,7 +352,7 @@ function view(h: Html.H<never>, state: State, agent: string) {
   );
 }
 
-export async function renderReview(state: State, agent = "adiunkt") {
+export async function renderReview(state: State, agent = "adiunkt", inbox = "adiunkt") {
   const App = Html.component({
     name: "Review",
     model: Schema.Struct({}),
@@ -345,7 +360,7 @@ export async function renderReview(state: State, agent = "adiunkt") {
   }).make({
     init: () => ({}),
     update: ($) => $.model,
-    view: (h) => view(h, state, agent),
+    view: (h) => view(h, state, agent, inbox),
   });
   const { html } = await Effect.runPromise(
     HtmlServer.renderToHtml(App, {}).pipe(Effect.provideService(HtmlServer.Static, true)),

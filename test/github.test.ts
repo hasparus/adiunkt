@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { github } from "../src/github.ts";
 
-const git = github("hasparus/iramako", async () => "test");
+const git = github("hasparus/iramako", async () => "test", "poppy");
 const base = "a".repeat(40),
   head = "b".repeat(40),
   tree = "c".repeat(40),
@@ -220,4 +220,24 @@ test("the board reads a safe website from GitHub and reuses it between polls", a
   for (homepage of [null, "", "javascript:alert(1)", "https://user:pass@example.com"]) {
     assert.equal(await client().website(), null);
   }
+});
+
+test("every inbox discovers preview deployments by commit, independent of host", async (t) => {
+  let login = "github-actions[bot]";
+  let url = "https://pr-17.fly.dev";
+  t.mock.method(globalThis, "fetch", (route: string) => {
+    const creator = { login };
+    if (route.includes("/deployments?"))
+      return Response.json([{ id: 7, sha: head, environment: "preview-17", creator }]);
+    return Response.json([{ creator, state: "success", environment_url: url }]);
+  });
+  const client = github("org/demo", async () => "token", "new-inbox");
+  assert.equal(await client.deploymentUrl(head, "preview"), url);
+  assert.equal(await client.deploymentUrl(base, "preview"), null);
+  url = "https://preview.vercel.app";
+  assert.equal(await client.deploymentUrl(head, "preview"), null);
+  login = "vercel[bot]";
+  assert.equal(await client.deploymentUrl(head, "preview"), url);
+  url = "https://preview.vercel.app.example.org";
+  assert.equal(await client.deploymentUrl(head, "preview"), null);
 });

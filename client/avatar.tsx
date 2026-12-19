@@ -3,7 +3,15 @@ import { createRoot } from "react-dom/client";
 
 import { EmojiPicker, EmojiPickerSearch, EmojiPickerContent } from "./ui/emoji-picker.tsx";
 
-function Avatar({ agent, initial }: { agent: string; initial: string }) {
+function Avatar({
+  agent,
+  initial,
+  multiple,
+}: {
+  agent: string;
+  initial: string;
+  multiple: boolean;
+}) {
   const [emoji, setEmoji] = useState(initial);
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
@@ -23,7 +31,7 @@ function Avatar({ agent, initial }: { agent: string; initial: string }) {
   return (
     <>
       <button type="button" popoverTarget="picker" title="Zmień emoji">
-        {emoji} {agent}
+        {emoji} {multiple ? null : agent}
       </button>
       <div
         popover="auto"
@@ -50,5 +58,8 @@ function Avatar({ agent, initial }: { agent: string; initial: string }) {
 }
 export function mountAvatar(node: HTMLElement) {
   const { agent, emoji } = node.dataset;
-  if (agent && emoji) createRoot(node).render(<Avatar agent={agent} initial={emoji} />);
+  if (agent && emoji)
+    createRoot(node).render(
+      <Avatar agent={agent} initial={emoji} multiple={node.dataset.multiple === "yes"} />,
+    );
 }

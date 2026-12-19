@@ -23,6 +23,7 @@ function setup(owner = admin) {
   const hooks: Hooks = {};
   const state = {
     reason: "",
+    disposition: "open" as "open" | "approve" | "reject",
     interpretations: 0,
     repairs: 0,
     failedChecks: false,
@@ -52,6 +53,9 @@ function setup(owner = admin) {
       },
     },
     git: {
+      async disposition() {
+        return state.disposition;
+      },
       async snapshot(base = "main") {
         return { base, tree: "tree", paths: [] };
       },
@@ -122,13 +126,14 @@ function setup(owner = admin) {
   }
   return { flow, notices, state, hooks, tickets, reviews, published, closed, revisions, revise };
 }
-test("exhausted checks explain the failure and link the unpublished draft", async () => {
+test("exhausted checks explain how to resume without handing off a broken PR", async () => {
   const { flow, state, published } = setup();
   state.failedChecks = true;
-  for (let i = 0; i < 3; i++) assert.equal(await flow.handle(job), "pending");
+  for (let i = 0; i < 5; i++) assert.equal(await flow.handle(job), "pending");
   const { text } = z.object({ text: z.string() }).parse(await flow.handle(job));
   assert.ok(text.includes("testy lub wdrożenie podglądu"));
-  assert.ok(text.includes("https://github.com/example/site/pull/42"));
+  assert.ok(!text.includes("github.com"));
+  assert.ok(text.includes("wznowić"));
   assert.deepEqual(published, []);
 });
 test("two repairs stay on one PR and send one final report", async () => {
@@ -328,4 +333,26 @@ test("no admin means severe changes remain blocked", async () => {
   await assert.rejects(flow.decide(job.id, job.sender, "1", "approve"));
   assert.equal(notices.length, 0);
   assert.deepEqual(published, []);
+});
+
+test("a repeated request returns the current proposal without a new revision", async () => {
+  const { flow, revisions } = setup();
+  assert.equal(await flow.handle(job), "pending");
+  const first = reportMail.parse(await flow.handle(job));
+  const copy = reportMail.parse(
+    await flow.handle({ ...job, id: "copy", task: job.id, duplicate: true }),
+  );
+  assert.equal(copy.token, first.token);
+  assert.deepEqual(revisions, [42]);
+});
+
+test("a duplicate discovers a PR already merged through GitHub", async () => {
+  const { flow, revisions, reviews, state } = setup();
+  await flow.handle(job);
+  await flow.handle(job);
+  state.disposition = "approve";
+  const result = await flow.handle({ ...job, id: "copy", task: job.id, duplicate: true });
+  assert.equal(reviews.get(job.id)?.stage, "approve");
+  assert.deepEqual(revisions, [42]);
+  assert.deepEqual(result, { text: "zmiany są już połączone z główną gałęzią." });
 });

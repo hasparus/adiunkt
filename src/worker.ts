@@ -1,48 +1,48 @@
 import type { BrowserWorker } from "@cloudflare/puppeteer";
 
-import { createRegistry, Harness, type ToolRegistration } from "@earendil-works/pi-durable";
-import { arr, bool, int, nullable, obj, opt, str } from "@earendil-works/pi-schema";
+import { Harness } from "@earendil-works/pi-durable";
 import { PiHarness } from "agents/harness/pi";
 import { Lifecycle } from "agents/lifecycle";
-import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
+import { DurableObject } from "cloudflare:workers";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 
 import type { Notice } from "./admin.ts";
-import type { BoardService } from "./assistant.ts";
-import type { PoppyGitHub } from "./github-service.ts";
+import type { GitHub } from "./github-service.ts";
 
-import { auth, loginPage } from "./auth.ts";
+import { identity, type Viewer } from "./access.ts";
+import { loginPage } from "./auth.ts";
 import { validEmoji } from "./avatar.ts";
 import { board, event, type Stage } from "./board.ts";
 import { reserveBrowser } from "./browser-budget.ts";
+import { askUser, failure, lowercase } from "./conversation.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
+import { budget } from "./deepseek.ts";
 import { previewTool, type PreviewEnv } from "./dev-server.ts";
 import { github, installationToken } from "./github.ts";
+import { name, type Inbox } from "./inboxes.ts";
 import { journal } from "./journal.ts";
 import { attachments, contentType, type Media } from "./media.ts";
 import { meter, usage, addUsage } from "./meter.ts";
 import { enabled, inference } from "./model.ts";
-import { answer, receive, type Job } from "./poppy.ts";
-import { inspection, tooling } from "./preview.ts";
-import { preamble, drafting } from "./prompts.ts";
+import { answer, receive, type Job } from "./project.ts";
+import { preamble } from "./prompts.ts";
 import { renderReview as renderPage } from "./review.ts";
 import { picture } from "./shots.ts";
+import { tools } from "./tools.ts";
 import { inspectReview, type CheckInput } from "./verification.ts";
 import { Workflow, browserLimitMessage } from "./workflow.ts";
 
 const deny = () => new Response("Odmowa dostępu", { status: 403 });
-type Message = Job | Notice;
+type Message = (Job | Notice) & { inbox?: string };
 export { DevServer } from "./dev-server.ts";
 
-interface Env extends PreviewEnv {
-  MUMINEK: Service<BoardService>;
-  MUSSEL: Service<BoardService>;
-  Poppy: DurableObjectNamespace<Poppy>;
+interface Env extends Omit<PreviewEnv, "REPOSITORY"> {
+  MIGRATE_INBOX?: string;
+  MIGRATE_REPOSITORY?: string;
+  Inboxes: DurableObjectNamespace<Adiunkt>;
   JOBS: Queue<Message>;
   EMAIL: SendEmail;
-  INBOX: string;
-  SENDERS: string;
   ADMIN_EMAIL: string;
   LIVE: string;
   MODEL: string;
@@ -50,142 +50,120 @@ interface Env extends PreviewEnv {
   DEEPSEEK_API_KEY?: string;
   OPENAI_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
-  GITHUB: Service<PoppyGitHub>;
+  GITHUB: Service<GitHub>;
   ORIGIN: string;
-  AGENT_NAME?: string;
-  DEVICES: string;
+
   SHOTS: R2Bucket;
   BROWSER: BrowserWorker;
 }
-const allowed = (env: Env) => env.SENDERS.split(",").map((s) => s.trim().toLowerCase());
-export class Poppy extends DurableObject<Env> {
+const original = "iramako";
+const central = (env: Env) => env.Inboxes.getByName(original);
+const objectName = (account: Inbox) => (account.legacy ? original : "inbox:" + account.name);
+const address = (account: Inbox, env: Env) => account.name + "@" + new URL(env.ORIGIN).hostname;
+const senders = (account: Inbox, env: Env) => [
+  ...new Set([...account.senders, env.ADMIN_EMAIL].filter(Boolean)),
+];
+
+class Adiunkt extends DurableObject<Env> {
+  private account?: Inbox;
+  private get profile() {
+    if (!this.account) throw new Error("Inbox not loaded");
+    return this.account;
+  }
+  private bind(account: Inbox) {
+    if (!account.active || this.ctx.id.name !== objectName(account)) throw new Error("Wrong inbox");
+    if (this.account && account.sandbox !== this.account.sandbox)
+      throw new Error("Cannot change running inspection mode");
+    if (!this.account || account.revision > this.account.revision) this.account = account;
+    if (this.account.revision !== account.revision) throw new Error("Stale settings");
+  }
+  private get agent() {
+    return this.profile.name;
+  }
+  private get prOnly() {
+    return this.profile.policy === "pull-request";
+  }
+  private get allowed() {
+    return senders(this.profile, this.env);
+  }
+  private instructions() {
+    return preamble(this.agent, this.profile.repository);
+  }
   private readonly history = journal(this.ctx.storage.sql);
   private readonly current = new AsyncLocalStorage<string>();
-  async accept(job: Job) {
+  async accept(account: Inbox, job: Job) {
+    this.bind(account);
     await this.tasks.accept(job);
   }
-  async measured(input: string, image?: string) {
-    const costs = usage();
-    const text = await meter.run(costs, async () => this.draft(input, image));
-    return { text, costs };
+  private readonly ledger = budget(this.ctx.storage.kv);
+  async reserve() {
+    return this.ledger.reserve();
   }
-  private readonly token = installationToken(async () =>
-    this.env.GITHUB.issueToken(this.env.REPOSITORY),
-  );
-  private readonly git = github(this.env.REPOSITORY, this.token, "poppy", !this.env.WEB);
-  private readonly tasks = board(
-    "poppy",
-    this.ctx.storage.kv,
-    this.env,
-    this.history.record,
-    this.git.website,
-  );
-  private readonly provider = inference(this.env, this.ctx.storage.kv);
-  async draft(input: string, image?: string) {
-    if (!enabled(this.env)) throw new Error("Inference disabled");
-    const { models, model } = this.provider;
-    const result = await models.completeSimple(
-      model,
+  async settle(key: string, cost: number) {
+    this.ledger.settle(key, cost);
+  }
+  async browser() {
+    return reserveBrowser(this.ctx.storage.kv);
+  }
+  private readonly token = installationToken(async () => this.env.GITHUB.issueToken(this.agent));
+  private client?: ReturnType<typeof github>;
+  private get git() {
+    return (this.client ??= github(
+      this.profile.repository,
+      this.token,
+      this.agent,
+      !this.local,
+      this.ctx.storage.kv,
+    ));
+  }
+  private get local() {
+    return Boolean(this.env.WEB && this.profile.sandbox);
+  }
+  private get tasks() {
+    return board(
+      this.agent,
+      this.ctx.storage.kv,
       {
-        systemPrompt: drafting,
-        messages: [
-          {
-            role: "user",
-            content: image
-              ? [
-                  { type: "text", text: input },
-                  { type: "image", mimeType: "image/jpeg", data: image },
-                ]
-              : input,
-            timestamp: Date.now(),
-          },
-        ],
+        ORIGIN: this.env.ORIGIN,
+        INBOX: address(this.profile, this.env),
+        senders: this.allowed,
+        REPOSITORY: this.profile.repository,
+        EMAIL: this.env.EMAIL,
+        JOBS: { send: async (job) => this.env.JOBS.send({ ...job, inbox: this.agent }) },
       },
-      { transport: "sse" },
+      this.history.record,
+      this.git.website,
+      !this.prOnly,
     );
-    if (result.stopReason !== "stop") {
-      if (/blocked/i.test(result.errorMessage ?? "")) throw new Error("Model request blocked");
-      throw new Error("Incomplete draft");
-    }
-    return result.content
-      .filter((c) => c.type === "text")
-      .map((c) => c.text)
-      .join("");
   }
+  private readonly provider = inference(
+    this.env,
+    this.ctx.id.name === original
+      ? this.ledger
+      : {
+          reserve: async () => central(this.env).reserve(),
+          settle: async (key, cost) => central(this.env).settle(key, cost),
+        },
+  );
   private readonly harness = new PiHarness({
     defaults: {
       model: this.provider.model,
       maxTurns: 25,
     },
     harness: async ({ storage, context, instrument }) => {
-      const registry = createRegistry();
-      const parameters = obj({ path: str() });
-      const read: ToolRegistration<typeof parameters> = {
-        name: "read_file",
-        description: "Read a text file from this task’s Iramako snapshot by path.",
-        parameters,
-        replay: "safe",
-        execute: async ({ path }, { conversationId }) => {
-          const base = await this.ctx.storage.get<string>("snapshot:" + conversationId);
-          if (!base) throw new Error("No snapshot for this session");
-          const id = this.current.getStore();
-          if (id)
-            this.history.record(id, { kind: "read", session: String(conversationId), base, path });
-          return {
-            output: [{ type: "text", text: (await this.git.read(base, path)) ?? "Missing file" }],
-          };
-        },
-      };
-      const options = obj({
-        route: opt(str()),
-        selector: opt(str()),
-        width: opt(int()),
-        height: opt(int()),
-        video: opt(bool()),
-        steps: opt(arr(obj({ action: str(), selector: str(), value: opt(str()) }))),
-        changes: opt(arr(obj({ path: str(), before: nullable(str()), after: nullable(str()) }))),
-      });
-      const inspect: ToolRegistration<typeof options> = {
-        name: "inspect",
-        description: tooling,
-        parameters: options,
-        replay: "safe",
-        execute: async (input, { conversationId }) => {
-          const values = await this.ctx.storage.get<string>([
-            "snapshot:" + conversationId,
-            "scope:" + conversationId,
-          ]);
-          const base = values.get("snapshot:" + conversationId);
-          const scope = values.get("scope:" + conversationId);
-          if (!base || !scope) throw new Error("Missing session");
-          const run = previewTool(this.env, scope, this.git, this.token, true);
-          const { jpeg, ...metrics } = await run(base, inspection.parse(input));
-          const id = this.current.getStore();
-          if (id)
-            this.history.record(id, {
-              kind: "inspect",
-              session: String(conversationId),
-              request: JSON.stringify(input),
-              metrics: JSON.stringify(metrics),
-            });
-          return {
-            output: [
-              { type: "text", text: JSON.stringify(metrics) },
-              { type: "image", data: jpeg, mimeType: "image/jpeg" },
-            ],
-          };
-        },
-      };
-      registry.install({
-        name: "iramako",
-        tools: this.env.WEB ? [read, inspect] : [read],
-        sections: [
-          {
-            key: "preamble",
-            tag: false,
-            render: () => preamble,
-          },
-        ],
+      const registry = tools(this.ctx.storage, {
+        task: () => this.current.getStore(),
+        record: this.history.record,
+        read: this.git.read,
+        local: this.local,
+        preview: (scope) =>
+          previewTool(
+            { DevServer: this.env.DevServer, REPOSITORY: this.profile.repository },
+            scope,
+            this.git,
+            this.token,
+          ),
+        instructions: this.instructions(),
       });
       return Harness.open(storage, instrument({ models: this.provider.models, registry }), context);
     },
@@ -194,6 +172,10 @@ export class Poppy extends DurableObject<Env> {
   private async prompt(input: Prompt | CheckInput, images: string[] = [], scope?: string) {
     if (!enabled(this.env)) throw new Error("Inference disabled");
     const base = "base" in input ? input.base : null;
+    const payload =
+      base && this.profile.instructions
+        ? { ...input, preferences: this.profile.instructions }
+        : input;
     const session = await this.harness.sessions.create(
       base ? {} : { agent: { tools: [], maxTurns: 1 } },
     );
@@ -207,11 +189,12 @@ export class Poppy extends DurableObject<Env> {
       try {
         const result = await meter.run(costs, async () =>
           session.prompt([
-            { type: "text", text: JSON.stringify(input) },
+            { type: "text", text: JSON.stringify(payload) },
             ...images.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
           ]),
         );
-        response = result.text ?? null;
+        const question = base && this.ctx.storage.kv.get("ask:" + session.id);
+        response = question ? JSON.stringify(question) : (result.text ?? null);
         if (result.status !== "done" || !response) throw new Error("Incomplete response");
       } finally {
         const total = meter.getStore();
@@ -220,10 +203,10 @@ export class Poppy extends DurableObject<Env> {
         if (id)
           this.history.record(id, {
             kind: "turn",
-            system: preamble,
+            system: this.instructions(),
             session: session.id,
-            model: this.env.MODEL,
-            input: JSON.stringify(input),
+            model: this.provider.model.id,
+            input: JSON.stringify(payload),
             images: images.length,
             answer: response,
             ms: Date.now() - start,
@@ -231,9 +214,14 @@ export class Poppy extends DurableObject<Env> {
           });
       }
       const output = z.looseObject({}).parse(JSON.parse(response));
-      if (base && scope && this.env.WEB) {
+      if (base && !askUser.safeParse(output).success) {
         const plan = answer.parse(output);
-        if (plan.changes.length > 0 || plan.attachments?.length)
+        const files = new Set(this.ctx.storage.kv.get<string[]>("read:" + session.id));
+        for (const change of plan.changes) {
+          if (change.before !== null && !files.has(change.path)) throw new Error("Unread file");
+          files.add(change.path);
+        }
+        if (scope && this.local && (plan.changes.length > 0 || plan.attachments?.length))
           await this.env.DevServer.getByName(scope).confirm(
             base,
             plan.changes,
@@ -242,60 +230,74 @@ export class Poppy extends DurableObject<Env> {
       }
       return output;
     } finally {
-      if (base) await this.ctx.storage.delete([key, "scope:" + session.id]);
+      if (base)
+        await this.ctx.storage.delete([
+          key,
+          "scope:" + session.id,
+          "ask:" + session.id,
+          "read:" + session.id,
+        ]);
     }
   }
-  private readonly admin = allowed(this.env).includes(this.env.ADMIN_EMAIL)
-    ? this.env.ADMIN_EMAIL
-    : "";
-  private readonly flow = new Workflow({
-    admin: this.admin,
-    repository: this.env.REPOSITORY,
-    notify: async (notice) => {
-      await this.env.JOBS.send(notice);
-    },
-    git: this.git,
-    storage: {
-      review: async (id) => this.ctx.storage.get("review:" + id),
-      ticket: async (token) => this.ctx.storage.get("ticket:" + token),
-      pending: async (id) => this.ctx.storage.get("pending:" + id),
-      save: async (r, job) => {
-        this.tasks.update(r.id, r.stage, r.number);
-        return job
-          ? this.ctx.storage.put({
-              ["review:" + r.id]: r,
-              ["pending:" + job]: { id: r.id, head: r.head },
-            })
-          : this.ctx.storage.put("review:" + r.id, r);
+  private get admin() {
+    return this.env.ADMIN_EMAIL;
+  }
+  private workflow?: Workflow;
+  private get flow() {
+    return (this.workflow ??= new Workflow({
+      agent: this.agent,
+      admin: this.admin,
+      prOnly: this.prOnly,
+      repository: this.profile.repository,
+      notify: async (notice) => {
+        await this.env.JOBS.send({ ...notice, inbox: this.agent });
       },
-      issue: async (token, ticket) => this.ctx.storage.put("ticket:" + token, ticket),
-    },
-    origin: this.env.ORIGIN,
-    ask: async (input, scope) => this.prompt(input, [], scope),
-    local: Boolean(this.env.WEB),
-    inspect: async (r) =>
-      inspectReview(
-        r,
-        this.git,
-        this.env,
-        () => reserveBrowser(this.ctx.storage.kv),
-        async (input, ...images) => this.prompt(input, images),
-        async (media) => {
-          return Promise.all(
-            media.items
-              .filter((item) => item.id.endsWith(".jpg"))
-              .map(async (item) => {
-                const jpeg = await this.env.DevServer.getByName(media.scope).encoded(item.id);
-                if (!jpeg) throw new Error("Missing screenshot");
-                return jpeg;
-              }),
-          );
+      git: this.git,
+      storage: {
+        review: async (id) => this.ctx.storage.get("review:" + id),
+        ticket: async (token) => this.ctx.storage.get("ticket:" + token),
+        pending: async (id) => this.ctx.storage.get("pending:" + id),
+        save: async (r, job) => {
+          this.tasks.update(r.id, r.stage, r.number);
+          return job
+            ? this.ctx.storage.put({
+                ["review:" + r.id]: r,
+                ["pending:" + job]: { id: r.id, head: r.head },
+              })
+            : this.ctx.storage.put("review:" + r.id, r);
         },
-      ),
-  });
+        issue: async (token, ticket) => this.ctx.storage.put("ticket:" + token, ticket),
+      },
+      origin: this.env.ORIGIN,
+      ask: async (input, scope) => this.prompt(input, [], scope),
+      local: this.local,
+      inspect: async (r) =>
+        inspectReview(
+          r,
+          this.git,
+          this.env,
+          async () => (this.profile.legacy ? this.browser() : central(this.env).browser()),
+          async (input, ...images) => this.prompt(input, images),
+          async (media) => {
+            return Promise.all(
+              media.items
+                .filter((item) => item.id.endsWith(".jpg"))
+                .map(async (item) => {
+                  const jpeg = await this.env.DevServer.getByName(media.scope).encoded(item.id);
+                  if (!jpeg) throw new Error("Missing screenshot");
+                  return jpeg;
+                }),
+            );
+          },
+          this.prOnly,
+        ),
+    }));
+  }
   private async processJob(job: Job) {
     try {
-      return await this.flow.handle(job);
+      const result = await this.flow.handle(job);
+      this.ctx.storage.kv.delete("failure:" + job.id);
+      return result;
     } catch (error) {
       const id = this.current.getStore();
       if (id)
@@ -305,13 +307,14 @@ export class Poppy extends DurableObject<Env> {
         });
       await this.ctx.storage.put(
         "failure:" + job.id,
-        error instanceof Error ? error.name : "Unknown",
+        failure(error instanceof Error ? error : new Error("Unhandled failure")),
       );
       return "pending" as const;
     }
   }
   private readonly deliveries = new Set<string>();
-  async run(job: Message, attempt: number) {
+  async run(account: Inbox, job: Message, attempt: number) {
+    this.bind(account);
     if (this.deliveries.has(job.id)) return false;
     this.deliveries.add(job.id);
     try {
@@ -323,13 +326,22 @@ export class Poppy extends DurableObject<Env> {
           ? await this.current.run(id, async () => this.deliver(job, attempt))
           : await this.deliver(job, attempt);
       }
-      if (!allowed(this.env).includes(job.sender)) return true;
+      if (!this.allowed.includes(job.sender)) return true;
       const ticket = job.token
         ? this.ctx.storage.kv.get<{ id: string; sender: string }>("ticket:" + job.token)
         : undefined;
       if (job.token && ticket?.sender !== job.sender) return true;
-      const id = ticket?.id ?? job.id;
+      const id = ticket?.id ?? job.task ?? job.id;
       if (this.ctx.storage.kv.get("reply:" + job.id) === false) return true;
+      if (
+        job.duplicate &&
+        !this.ctx.storage.kv.get("review:" + id) &&
+        this.ctx.storage.kv.get<{ stage: Stage }>("board:" + id)?.stage === "waiting"
+      ) {
+        const waiting = this.ctx.storage.kv.get<string>("waiting:" + id);
+        if (waiting)
+          await this.ctx.storage.put("reply:" + job.id, { text: waiting, waiting: true });
+      }
       if (ticket && attempt === 1)
         this.history.record(id, {
           kind: "received",
@@ -340,8 +352,15 @@ export class Poppy extends DurableObject<Env> {
       await this.tasks.acknowledge(job, id);
       const start = Date.now();
       const costs = usage();
-      const stage = () => this.ctx.storage.kv.get<{ stage: Stage }>("review:" + id)?.stage;
-      if (!job.token && !stage()) this.tasks.update(id, "working");
+      const stage = () => {
+        const review = this.ctx.storage.kv.get<{ stage: Stage; questions?: string }>(
+          "review:" + id,
+        );
+        if (review?.stage === "ready" && this.prOnly) return "pr";
+        if (review?.stage === "blocked" && review.questions) return "waiting";
+        return review?.stage ?? this.ctx.storage.kv.get<Stage>("result:" + job.id);
+      };
+      if (!job.token && !job.duplicate && !stage()) this.tasks.update(id, "working");
       let fallback: Stage = "failed";
       try {
         const sent = await this.current.run(id, async () =>
@@ -350,20 +369,29 @@ export class Poppy extends DurableObject<Env> {
         fallback = sent ? (job.text && attempt < 17 ? "done" : "failed") : "working";
         return sent;
       } finally {
-        this.tasks.update(id, stage() ?? fallback, undefined, {
-          ms: Date.now() - start,
-          usage: costs,
-        });
+        if (!job.duplicate || stage())
+          this.tasks.update(id, stage() ?? fallback, undefined, {
+            ms: Date.now() - start,
+            usage: costs,
+          });
       }
     } finally {
       this.deliveries.delete(job.id);
     }
   }
   private async deliver(job: Message, attempt: number) {
-    if (!allowed(this.env).includes(job.sender)) return true;
+    if (!this.allowed.includes(job.sender)) return true;
     const key = "reply:" + job.id;
     let response = await this.ctx.storage.get<
-      { text: string; token?: string; subject?: string; media?: Media } | false
+      | {
+          text: string;
+          token?: string;
+          subject?: string;
+          media?: Media;
+          waiting?: boolean;
+          failed?: boolean;
+        }
+      | false
     >(key);
     if (response === false) return true;
     if ("notice" in job) {
@@ -374,68 +402,74 @@ export class Poppy extends DurableObject<Env> {
       const result = await this.processJob(job);
       if (result === "ignore") return true;
       if (result === "pending" && attempt < 17) return false;
-      response = result === "pending" ? await this.flow.timeout(job) : result;
+      response =
+        result === "pending"
+          ? await this.flow.timeout(job, this.ctx.storage.kv.get<string>("failure:" + job.id))
+          : result;
       await this.ctx.storage.put(key, response);
     }
     const token = response.token ?? job.token;
-    const subject = (response.subject || job.subject || "Iramako")
+    const subject = (response.subject || job.subject || this.agent)
       .replaceAll(/[\r\n]/g, " ")
       .slice(0, 150);
     const files = await attachments(response.media, async (scope, id) =>
       this.env.DevServer.getByName(scope).file(id),
     );
     const title = "notice" in job ? subject : "Re: " + subject.replace(/^(Re: )+/i, "");
-    const messageId = await this.tasks.send(job, title, response.text, files, token);
+    const messageId = await this.tasks.send(
+      job,
+      title,
+      response.text,
+      files,
+      token,
+      Boolean(response.waiting || response.failed),
+    );
+    if (response.waiting)
+      this.ctx.storage.kv.put("waiting:" + (this.current.getStore() ?? job.id), response.text);
+    if (response.waiting || response.failed)
+      this.ctx.storage.kv.put("result:" + job.id, response.waiting ? "waiting" : "failed");
     const id = this.current.getStore();
-    if (id) this.history.record(id, { kind: "sent", text: response.text, messageId });
+    if (id) this.history.record(id, { kind: "sent", text: lowercase(response.text), messageId });
     await this.ctx.storage.put(key, false);
     return true;
   }
-  async isAdministrator(cookie: string) {
-    if (!this.admin) return false;
-    const login = auth(this.ctx.storage, this.env, allowed(this.env));
-    return (await login.user(new Request(this.env.ORIGIN, { headers: { cookie } }))) === this.admin;
+  async identity(req: Request) {
+    return identity(req, this.env, this.ctx.storage);
   }
-  async web(req: Request) {
-    const renderReview = async (state: Parameters<typeof renderPage>[0]) =>
-      renderPage(state, this.tasks.avatar() + " " + (this.env.AGENT_NAME || "adiunkt"));
-    const { env } = this,
-      url = new URL(req.url);
-
-    if (!enabled(env) || url.origin !== env.ORIGIN) return deny();
-    const login = auth(this.ctx.storage, env, allowed(env));
-    if (url.pathname.startsWith("/auth/") || url.pathname === "/logout") {
-      try {
-        return await login.handle(req);
-      } catch {
-        return deny();
-      }
-    }
-    if (url.pathname === "/enroll") return loginPage(true, env.AGENT_NAME);
-    if (url.pathname.startsWith("/sessions/")) {
-      if (req.method !== "GET" || !this.admin || (await login.user(req)) !== this.admin)
-        return deny();
-      if (url.pathname === "/sessions/poppy") return this.history.read("poppy", url);
-      if (url.pathname === "/sessions/muminek") return env.MUMINEK.sessions(req.url);
-      if (url.pathname === "/sessions/mussel") return env.MUSSEL.sessions(req.url);
-      return deny();
-    }
-    const user = await login.user(req);
+  async web(account: Inbox, req: Request, viewer: Viewer | null) {
+    const user = viewer?.email ?? null;
+    this.bind(account);
+    const { env } = this;
+    const url = new URL(req.url);
     const admin = Boolean(this.admin && user === this.admin);
-    if (url.pathname.startsWith("/avatar/")) {
-      if (!admin || req.method !== "POST" || req.headers.get("Origin") !== env.ORIGIN)
+    if (url.pathname === "/sessions/" + this.agent)
+      return admin && req.method === "GET" ? this.history.read(this.agent, url) : deny();
+    if (url.pathname === "/avatar/" + this.agent) {
+      if (
+        !user ||
+        !this.allowed.includes(user) ||
+        req.method !== "POST" ||
+        req.headers.get("Origin") !== env.ORIGIN
+      )
         return deny();
       const value = await req.text();
       if (!validEmoji(value)) return deny();
-      if (url.pathname === "/avatar/poppy") this.tasks.avatar(value);
-      else if (url.pathname === "/avatar/muminek") await env.MUMINEK.avatar(value);
-      else if (url.pathname === "/avatar/mussel") await env.MUSSEL.avatar(value);
-      else return deny();
+      this.tasks.avatar(value);
       return new Response(null, { status: 204 });
     }
-    if (url.pathname === "/tasks/poppy") return this.tasks.page(req, user ?? undefined, admin);
+    if (url.pathname === "/tasks/" + this.agent)
+      return this.tasks.page(
+        req,
+        user ?? undefined,
+        Boolean(user && this.allowed.includes(user)),
+        viewer?.names,
+      );
+    if (this.prOnly) return deny();
+    const renderReview = async (state: Parameters<typeof renderPage>[0]) =>
+      renderPage(state, this.tasks.avatar() + " " + this.agent, this.agent);
     if (!["/", "/before", "/after", "/media"].includes(url.pathname)) return deny();
-    if (!user) return req.method === "GET" ? loginPage(false, env.AGENT_NAME) : deny();
+    if (!user) return req.method === "GET" ? loginPage(false, this.agent) : deny();
+    if (!this.allowed.includes(user)) return deny();
     const id = url.searchParams.get("id") ?? "";
     if (!id && url.pathname === "/") return renderReview({ signedIn: true });
     if (!/^[a-f0-9]{64}$/.test(id)) return deny();
@@ -497,7 +531,7 @@ export class Poppy extends DurableObject<Env> {
           subject: r.subject,
           problem: r.browserLimit
             ? browserLimitMessage
-            : "Nie udało się potwierdzić poprawności zmian.",
+            : (r.questions ?? r.blocker ?? "Nie udało się potwierdzić poprawności zmian."),
         });
       if (r.stage === "approve" || r.stage === "reject")
         return await renderReview(r.stage === "approve" ? { merged: true } : { rejected: true });
@@ -511,7 +545,7 @@ export class Poppy extends DurableObject<Env> {
         });
       return await renderReview({
         ...checks,
-        replyTo: replyAddress(this.env.INBOX, r.token),
+        replyTo: replyAddress(address(this.profile, this.env), r.token),
         subject: r.subject,
         summary: r.escalation ? r.escalation.reason + " " + r.summary : r.summary,
         report: r.report,
@@ -524,75 +558,89 @@ export class Poppy extends DurableObject<Env> {
     }
   }
 }
-export class Drafting extends WorkerEntrypoint<Env> {
-  async measured(input: string, image?: string) {
-    if (!enabled(this.env) || input.length > 200_000 || (image?.length ?? 0) > 1_500_000)
-      throw new Error("Drafting unavailable");
-    const result = await this.env.Poppy.getByName("iramako").measured(input, image);
-    return { text: result.text, costs: { ...result.costs }, model: this.env.MODEL };
-  }
-  async complete(input: string, image?: string) {
-    if (!enabled(this.env) || input.length > 200_000 || (image?.length ?? 0) > 1_500_000)
-      throw new Error("Drafting unavailable");
-    return this.env.Poppy.getByName("iramako").draft(input, image);
-  }
-}
+export { Adiunkt as Poppy };
 const handler = {
   async email(mail, env) {
-    if (!enabled(env) || mail.rawSize > 500_000) {
+    const slug = name.safeParse(mail.to.toLowerCase().split(/[+@]/)[0]);
+    if (!enabled(env) || mail.rawSize > 500_000 || !slug.success) {
       mail.setReject("Unavailable or oversized");
+      return;
+    }
+    const account = await env.GITHUB.lookup(slug.data);
+    if (!account?.active) {
+      mail.setReject("Unknown mailbox");
       return;
     }
     const job = await receive(
       await new Response(mail.raw).arrayBuffer(),
       mail.from,
       mail.to,
-      env.INBOX,
-      allowed(env),
+      address(account, env),
+      senders(account, env),
     );
-    if (job) await env.Poppy.getByName("iramako").accept(job);
+    if (job) await env.Inboxes.getByName(objectName(account)).accept(account, job);
     else {
-      event("poppy", "intake_rejected");
+      event(account.name, "intake_rejected");
       mail.setReject("Message did not pass sender or authentication checks");
     }
   },
   async queue(batch, env) {
     if (!enabled(env)) throw new Error("Disabled");
     for (const m of batch.messages) {
-      if (await env.Poppy.getByName("iramako").run(m.body, m.attempts)) m.ack();
+      const account = await env.GITHUB.lookup(m.body.inbox);
+      if (!account) throw new Error("Inbox not registered");
+      if (!account.active) {
+        m.retry({ delaySeconds: 900 });
+        continue;
+      }
+      if (await env.Inboxes.getByName(objectName(account)).run(account, m.body, m.attempts))
+        m.ack();
       else m.retry({ delaySeconds: 30 });
     }
   },
   async fetch(req, env) {
-    if (!enabled(env) || new URL(req.url).origin !== env.ORIGIN)
-      return new Response("Forbidden", { status: 403 });
-    if (req.method !== "GET" && req.method !== "POST") return deny();
+    const url = new URL(req.url);
+    if (url.origin !== env.ORIGIN || !["GET", "POST"].includes(req.method)) return deny();
     if (req.method === "POST") {
       const size = Number(req.headers.get("Content-Length"));
       if (
-        (size < 1 && new URL(req.url).pathname !== "/logout") ||
+        (size < 1 && url.pathname !== "/logout") ||
         !Number.isSafeInteger(size) ||
-        size > 65_536
+        size > 65_536 ||
+        req.headers.get("Origin") !== env.ORIGIN
       )
         return deny();
     }
-    const path = new URL(req.url).pathname;
-    const poppy = env.Poppy.getByName("iramako");
-    if (path === "/tasks/muminek" || path === "/tasks/mussel") {
-      const secondary = path === "/tasks/muminek" ? env.MUMINEK : env.MUSSEL;
-      const cookies = req.headers.get("Cookie")?.split(/;\s*/) ?? [];
-      const login = cookies.find((cookie) => cookie.startsWith("__Host-poppy="));
-      const admin = Boolean(login && req.method === "GET" && (await poppy.isAdministrator(login)));
-      const headers = new Headers(req.headers);
-      headers.set(
-        "Cookie",
-        cookies.find((cookie) => cookie.startsWith("__Host-board-" + path.slice(7) + "=")) ?? "",
-      );
-      const response = await secondary.page(new Request(req, { headers }), admin);
-      return new Response(response.body === null ? null : await response.arrayBuffer(), response);
+    const authRoute =
+      ["/logout", "/enroll", "/admin", "/settings"].includes(url.pathname) ||
+      url.pathname.startsWith("/auth/");
+    const identity =
+      authRoute || req.headers.get("cookie")?.includes("__Host-adiunkt=")
+        ? await central(env).identity(
+            authRoute
+              ? req
+              : new Request(req.url, { headers: { cookie: req.headers.get("cookie") ?? "" } }),
+          )
+        : null;
+    if (identity instanceof Response) return identity;
+    if (url.pathname === "/" && !url.search && !identity) return loginPage(false);
+    const slug =
+      /^\/(?:sessions|tasks|avatar)\/([^/]+)$/.exec(url.pathname)?.[1] ??
+      url.searchParams.get("inbox") ??
+      undefined;
+    if (slug !== undefined && !name.safeParse(slug).success) return deny();
+    if (url.pathname === "/" && !url.search && identity) {
+      const target =
+        identity.email === env.ADMIN_EMAIL
+          ? "/admin"
+          : identity.names[0]
+            ? "/tasks/" + identity.names[0]
+            : "/settings";
+      return Response.redirect(env.ORIGIN + target, 303);
     }
-    return poppy.web(req);
+    const account = await env.GITHUB.lookup(slug);
+    if (!account?.active || !enabled(env)) return deny();
+    return env.Inboxes.getByName(objectName(account)).web(account, req, identity);
   },
 } satisfies ExportedHandler<Env, Message>;
-
 export { handler as default };

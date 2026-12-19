@@ -6,6 +6,8 @@ import { incoming } from "./decisions.ts";
 import { attachment } from "./media.ts";
 import { ancestry, participants, redactAccess } from "./thread.ts";
 export type Job = {
+  task?: string;
+  duplicate?: boolean;
   cc?: string[];
   references?: string[];
   parent?: string;
@@ -107,7 +109,29 @@ export const edits = z
     }),
   )
   .max(50);
+export const pullRequest = z
+  .strictObject({
+    branch: z
+      .string()
+      .min(5)
+      .max(64)
+      .regex(/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/),
+    title: z
+      .string()
+      .trim()
+      .min(8)
+      .max(90)
+      .regex(/^[^\r\n]+$/),
+    description: z.string().trim().min(12).max(1200),
+    testPlan: z.string().trim().min(10).max(1000),
+  })
+  .refine(
+    (value) =>
+      !/(?:[a-f0-9]{32,}|[\w.+-]+@[\w.-]+|https?:\/\/|sk-[\w-]{10,})/i.test(JSON.stringify(value)),
+  );
+export type PullRequest = z.infer<typeof pullRequest>;
 export const answer = z.strictObject({
+  pullRequest: pullRequest.optional(),
   attachments: z.array(attachment).max(4).optional(),
   focus: z.string().max(120).optional(),
   report: z.string().max(6000).optional(),
@@ -137,10 +161,13 @@ function validPath(path: string, svelte = false) {
     );
 }
 export function allowedPath(path: string) {
+  if (/\.(?:pem|p12|pfx|key|env)$/i.test(path)) return false;
   return (
-    /^(src\/|public\/|package\.json$|(?:bun|nub)\.lock$|astro\.config\.mjs$|tsconfig\.json$)/.test(
+    sourcePath(path) ||
+    (/^(src\/|public\/|package\.json$|(?:bun|nub)\.lock$|astro\.config\.mjs$|tsconfig\.json$)/.test(
       path,
-    ) && validPath(path)
+    ) &&
+      validPath(path))
   );
 }
 export function applyChange(

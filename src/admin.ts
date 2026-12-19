@@ -10,6 +10,7 @@ const reasons = {
   security: "Zmiana może narazić prywatne dane lub bezpieczeństwo użytkowników.",
 };
 
+export const impactReason = (impact: keyof typeof reasons) => reasons[impact];
 const count = (file: string | null) => file?.match(/\bslug\s*:\s*["'`]/g)?.length ?? 0;
 export function escalationReason(
   result: z.infer<typeof impact>,

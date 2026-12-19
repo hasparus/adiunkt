@@ -5,7 +5,7 @@ const assetsDirectory = "./dist/gallery";
 mkdirSync(assetsDirectory, { recursive: true });
 
 export default defineWranglerConfig(({ mode }) =>
-  !mode || mode === "poppy"
+  !mode
     ? {
         build: {
           command:

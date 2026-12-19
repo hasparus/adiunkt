@@ -1,16 +1,17 @@
 import type { Entry } from "./journal.ts";
-import type { Job } from "./poppy.ts";
+import type { Job } from "./project.ts";
 import type { Review } from "./verification.ts";
 
 import { digest, random } from "./auth.ts";
-import { avatars, validEmoji, mailbox } from "./avatar.ts";
+import { defaultAvatar, validEmoji, mailbox } from "./avatar.ts";
 import { boardPage } from "./board-page.ts";
+import { lowercase } from "./conversation.ts";
 import { replyAddress } from "./decisions.ts";
 import { addUsage, usage, type Usage } from "./meter.ts";
 import { threads, destinations, redactAccess } from "./thread.ts";
 
-export type Agent = "poppy" | "muminek" | "mussel";
-export type Stage = Review["stage"] | "queued" | "working" | "done" | "failed" | "pr";
+export type Agent = string;
+export type Stage = Review["stage"] | "waiting" | "queued" | "working" | "done" | "failed" | "pr";
 export type Card = {
   id: string;
   subject: string;
@@ -30,7 +31,7 @@ type Env = {
   INBOX: string;
   ORIGIN: string;
   REPOSITORY: string;
-  SENDERS: string;
+  senders: string[];
   EMAIL: { send: (message: EmailMessageBuilder) => Promise<EmailSendResult> | Promise<void> };
   JOBS: { send: (job: Job) => Promise<QueueSendResponse> | Promise<void> };
 };
@@ -50,13 +51,14 @@ export function board(
   env: Env,
   record: (id: string, entry: Entry) => void,
   website?: () => Promise<URL | null>,
+  review = true,
 ) {
   function avatar(value?: string) {
     if (value !== undefined) {
       if (!validEmoji(value)) throw new Error("Expected one emoji");
       kv.put("avatar", value);
     }
-    return kv.get<string>("avatar") ?? avatars[agent];
+    return kv.get<string>("avatar") ?? defaultAvatar;
   }
   const path = "/tasks/" + agent;
   const cookie = "__Host-board-" + agent;
@@ -99,8 +101,8 @@ export function board(
       })
       .join("");
     return {
-      text: body + "\n\n" + agent + " · Twoje zadania: " + link,
-      html: content + "<p>" + agent + ' · <a href="' + escape(link) + '">Twoje zadania</a></p>',
+      text: body + "\n\n" + agent + " · tablica zadań: " + link,
+      html: content + "<p>" + agent + ' · <a href="' + escape(link) + '">tablica zadań</a></p>',
     };
   }
   const thread = threads(kv);
@@ -110,18 +112,19 @@ export function board(
     text: string,
     files: EmailAttachment[] = [],
     token?: string,
+    resume = false,
   ) {
     const group = Boolean(job.cc?.length);
-    const body = group ? redactAccess(text) : text;
+    const body = lowercase(group ? redactAccess(text) : text);
     const result = await env.EMAIL.send({
       from: mailbox(agent, env.INBOX, avatar()),
       ...destinations(job),
-      subject: group ? redactAccess(subject) : subject,
-      ...(group ? { text: body + "\n\n" + agent } : await mail(job.sender, text)),
+      subject: lowercase(group ? redactAccess(subject) : subject),
+      ...(group ? { text: body + "\n\n" + agent } : await mail(job.sender, body)),
       ...(token && !group && { replyTo: replyAddress(env.INBOX, token) }),
       ...(files.length > 0 && { attachments: files }),
     });
-    thread.remember(job, result?.messageId, body, token);
+    thread.remember(job, result?.messageId, body, token, resume && !token);
     return result?.messageId;
   }
   async function accept(input: Job) {
@@ -131,7 +134,53 @@ export function board(
       thread.remember(job, job.messageId);
       return;
     }
-    if (get(job.id)) return;
+    const fingerprint =
+      !job.task && !job.references && job.text
+        ? "request:" +
+          (await digest(
+            JSON.stringify([
+              env.REPOSITORY,
+              job.sender,
+              job.subject.toLowerCase().trim(),
+              job.text.trim().normalize("NFC"),
+              job.cc?.toSorted() ?? [],
+            ]),
+          ))
+        : null;
+    if (get(job.id) || kv.get("resumed:" + job.id)) return;
+    if (fingerprint) {
+      const previous = kv.get<string>(fingerprint);
+      const task = previous && get(previous);
+      if (
+        task &&
+        task.sender === job.sender &&
+        !["done", "approve", "reject", "failed"].includes(task.stage)
+      ) {
+        job.task = task.id;
+        job.duplicate = true;
+      }
+    }
+    if (job.task) {
+      const current = get(job.task);
+      if (
+        !current ||
+        current.sender !== job.sender ||
+        (!job.duplicate && !["waiting", "failed", "blocked"].includes(current.stage))
+      )
+        return;
+      kv.put("resumed:" + job.id, true);
+      record(job.task, { kind: "received", subject: job.subject, text: job.text, message: job.id });
+      if (!job.duplicate) update(job.task, "queued");
+      try {
+        await env.JOBS.send(job);
+      } catch (error) {
+        kv.delete("resumed:" + job.id);
+        if (!job.duplicate) save(current);
+        throw error;
+      }
+      return;
+    }
+    if (fingerprint) kv.put(fingerprint, job.id);
     const now = Date.now();
     record(job.id, { kind: "received", subject: job.subject, text: job.text, message: job.id });
     save({
@@ -192,7 +241,7 @@ export function board(
     task.stage = stage;
     save(task);
   }
-  async function page(req: Request, user?: string, admin = false) {
+  async function page(req: Request, user?: string, editable = false, choices: string[] = []) {
     const url = new URL(req.url);
 
     if (url.origin !== env.ORIGIN || url.pathname !== path) return deny();
@@ -218,14 +267,8 @@ export function board(
         : undefined;
     const viewer = access && access.expires > Date.now() ? access.sender : undefined;
     const owner = exchange ? viewer : (user ?? viewer);
-    if (
-      !owner ||
-      !env.SENDERS.toLowerCase()
-        .split(",")
-        .map((s) => s.trim())
-        .includes(owner)
-    )
-      return exchange || move ? deny() : boardPage(agent, null, env.REPOSITORY, avatar(), admin);
+    if (!owner || !env.senders.includes(owner))
+      return exchange || move ? deny() : boardPage(agent, null, env.REPOSITORY, avatar(), false);
     if (move) {
       const size = Number(req.headers.get("Content-Length"));
       if (!Number.isInteger(size) || size < 1 || size > 16_384) return deny();
@@ -262,7 +305,16 @@ export function board(
     const cards = Array.from(kv.list<RecordCard>({ prefix: "board:" }), ([, card]) => card)
       .filter((card) => card.sender === owner)
       .sort((a, b) => (a.rank ?? -1) - (b.rank ?? -1) || b.updated - a.updated);
-    return boardPage(agent, cards, env.REPOSITORY, avatar(), admin, await website?.());
+    return boardPage(
+      agent,
+      cards,
+      env.REPOSITORY,
+      avatar(),
+      editable,
+      await website?.(),
+      review,
+      choices,
+    );
   }
   return { send, mail, accept, acknowledge, update, page, avatar };
 }

@@ -5,7 +5,7 @@ import { z } from "zod";
 import config from "../cloudflare.config.ts";
 import { github } from "../src/github.ts";
 import { inference } from "../src/model.ts";
-import { receive, applyChange, canPublish, allowedPath, answer } from "../src/poppy.ts";
+import { receive, applyChange, canPublish, allowedPath, answer } from "../src/project.ts";
 import { renderReview } from "../src/review.ts";
 
 const inbox = "poppy@example.org",
@@ -122,7 +122,7 @@ test("GitHub merge call pins the approved head and targets Iramako only", async 
       base: { ref: "main" },
     });
   });
-  const agent = github("hasparus/iramako", async () => "test");
+  const agent = github("hasparus/iramako", async () => "test", "poppy");
   await assert.rejects(agent.publish("abc", 1, "c".repeat(40)));
   assert.equal(urls.length, 1);
   await agent.publish("abc", 1, head);
@@ -142,28 +142,20 @@ test("configured model uses the selected provider API", () => {
         : "openai-responses",
   );
 });
-test("each Worker gets its own GitHub entrypoint and job queue", () => {
-  for (const [mode, agent] of [
-    ["poppy", "Poppy"],
-    ["muminek", "Muminek"],
-    ["mussel", "Mussel"],
-  ] as const) {
-    const { worker } = config({ mode, isPreview: false });
-    const name = mode === "poppy" ? "adiunkt" : "adiunkt-" + mode;
-    assert.equal(worker.name, name);
-    assert.ok("env" in worker);
-    assert.deepEqual(worker.env.GITHUB, {
-      type: "worker",
-      worker: "adiunkt-github",
-      exportName: agent + "GitHub",
-    });
-    assert.deepEqual(worker.env.JOBS, { type: "queue", name: name + "-jobs" });
-    assert.equal(worker.workersDev, false);
-    assert.equal(worker.previewUrls, false);
-  }
-  const { worker } = config({ mode: "github", isPreview: false });
-  assert.equal(worker.name, "adiunkt-github");
-  assert.equal("env" in worker, false);
+test("inboxes share one queue and use a private installation registry", () => {
+  const { worker } = config({ mode: undefined, isPreview: false });
+  assert.ok("JOBS" in worker.env);
+  assert.deepEqual(worker.env.GITHUB, {
+    type: "worker",
+    worker: "adiunkt-github",
+    exportName: "GitHub",
+  });
+  assert.deepEqual(worker.env.JOBS, { type: "queue", name: "adiunkt-jobs" });
+  assert.equal(worker.workersDev, false);
+  assert.equal(worker.previewUrls, false);
+  const broker = config({ mode: "github", isPreview: false }).worker;
+  assert.equal(broker.name, "adiunkt-github");
+  assert.ok("Directory" in broker.env);
 });
 test("review form pins the reviewed commit and escapes email subjects", async () => {
   const state = {
