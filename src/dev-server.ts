@@ -1,4 +1,4 @@
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 
 import type { github } from "./github.ts";
 import type { Change } from "./project.ts";
@@ -15,6 +15,13 @@ import {
   type Inspection,
   type Inspect,
 } from "./preview.ts";
+import { install, registry, tarball } from "./registry.ts";
+
+export class Packages extends WorkerEntrypoint<{}, { enabled: boolean }> {
+  override async fetch(request: Request) {
+    return this.ctx.props.enabled ? tarball(request) : new Response(null, { status: 403 });
+  }
+}
 
 export interface PreviewEnv {
   WEB?: string;
@@ -103,6 +110,9 @@ export class DevServer extends DurableObject<{ WEB?: string }> {
       history.push(record);
       this.ctx.storage.kv.put("history", history);
       if (container.running) await container.destroy();
+      const packages = this.ctx.exports.Packages;
+      const deny = packages({ props: { enabled: false } });
+      await container.interceptOutboundHttps(registry, deny);
       container.start({
         image,
         instance: "standard-2",
@@ -125,6 +135,7 @@ export class DevServer extends DurableObject<{ WEB?: string }> {
         { cwd: "/app", user: "node", stdin: source, signal, stderr: "ignore", stdout: "ignore" },
       );
       if ((await unpack.exitCode) !== 0) throw new Error("Preview checkout failed");
+      await install(container, packages({ props: { enabled: true } }), deny, signal);
       const stdin = Response.json({ ...query, changes: undefined, settings, files }).body;
       if (!stdin) throw new Error("No inspection request");
       const task = await container.exec(["node", "/runner/check.ts"], {

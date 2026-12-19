@@ -35,7 +35,7 @@ import { Workflow, browserLimitMessage } from "./workflow.ts";
 
 const deny = () => new Response("Odmowa dostępu", { status: 403 });
 type Message = (Job | Notice) & { inbox?: string };
-export { DevServer } from "./dev-server.ts";
+export { DevServer, Packages } from "./dev-server.ts";
 
 interface Env extends Omit<PreviewEnv, "REPOSITORY"> {
   MIGRATE_INBOX?: string;

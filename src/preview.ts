@@ -99,5 +99,7 @@ export async function readCapture(stdout: ReadableStream<Uint8Array> | null) {
     if (bytes > 5_000_000) throw new Error("Browser output too large");
     output += decoder.decode(chunk, { stream: true });
   }
+  if (!bytes)
+    throw new Error("No browser output. Check the preview setup, server script and port.");
   return capture.parse(JSON.parse(output + decoder.decode()));
 }
