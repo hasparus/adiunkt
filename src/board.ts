@@ -5,7 +5,9 @@ import type { Review } from "./verification.ts";
 import { digest, random } from "./auth.ts";
 import { avatars, validEmoji, mailbox } from "./avatar.ts";
 import { boardPage } from "./board-page.ts";
+import { replyAddress } from "./decisions.ts";
 import { addUsage, usage, type Usage } from "./meter.ts";
+import { threads, destinations, redactAccess } from "./thread.ts";
 
 export type Agent = "poppy" | "muminek" | "mussel";
 export type Stage = Review["stage"] | "queued" | "working" | "done" | "failed" | "pr";
@@ -101,9 +103,31 @@ export function board(
       html: content + "<p>" + agent + ' · <a href="' + escape(link) + '">Twoje zadania</a></p>',
     };
   }
-  async function accept(job: Job) {
+  const thread = threads(kv);
+  async function send(
+    job: Job,
+    subject: string,
+    text: string,
+    files: EmailAttachment[] = [],
+    token?: string,
+  ) {
+    const group = Boolean(job.cc?.length);
+    const body = group ? redactAccess(text) : text;
+    const result = await env.EMAIL.send({
+      from: mailbox(agent, env.INBOX, avatar()),
+      ...destinations(job),
+      subject: group ? redactAccess(subject) : subject,
+      ...(group ? { text: body + "\n\n" + agent } : await mail(job.sender, text)),
+      ...(token && !group && { replyTo: replyAddress(env.INBOX, token) }),
+      ...(files.length > 0 && { attachments: files }),
+    });
+    thread.remember(job, result?.messageId, body, token);
+  }
+  async function accept(input: Job) {
+    const job = thread.resolve(input);
     if (job.token) {
       await env.JOBS.send(job);
+      thread.remember(job, job.messageId);
       return;
     }
     if (get(job.id)) return;
@@ -127,19 +151,14 @@ export function board(
       kv.delete("board:" + job.id);
       throw error;
     }
+    thread.remember(job, job.messageId);
     if (job.threadReply) return;
     try {
-      const headers = {
-        "Auto-Submitted": "auto-replied",
-        ...(job.messageId && { "In-Reply-To": job.messageId, References: job.messageId }),
-      };
-      await env.EMAIL.send({
-        from: mailbox(agent, env.INBOX, avatar()),
-        to: job.sender,
-        subject: "Re: " + (job.subject || "Zadanie").replaceAll(/[\r\n]/g, " ").slice(0, 150),
-        headers,
-        ...(await mail(job.sender, "Mam Twoją wiadomość. Dam znać, kiedy skończę.")),
-      });
+      await send(
+        job,
+        "Re: " + (job.subject || "Zadanie").replaceAll(/[\r\n]/g, " ").slice(0, 150),
+        "Mam Twoją wiadomość. Dam znać, kiedy skończę.",
+      );
       record(job.id, { kind: "receipt", sent: true });
       event(agent, "receipt_sent", job.id);
     } catch {
@@ -235,5 +254,5 @@ export function board(
       .sort((a, b) => (a.rank ?? -1) - (b.rank ?? -1) || b.updated - a.updated);
     return boardPage(agent, cards, env.REPOSITORY, avatar(), admin, await website?.());
   }
-  return { mail, accept, update, page, avatar };
+  return { send, mail, accept, update, page, avatar };
 }

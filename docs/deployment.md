@@ -111,6 +111,15 @@ entry and upload the registry again. Remove the address from `SENDERS` to revoke
 
 ## Email
 
+Address the agent in To or Cc. Replies and attachments go to the sender and the current
+visible recipients, including guests. Reply privately to drop the group. Bcc delivery stays private.
+Cloudflare accepts up to 50 recipients including the sender.
+
+Only authenticated senders in `SENDERS` can start work. Group mail omits private board links
+and tagged reply addresses. For a decision, the requester must reply to the review message
+itself. Other authorized participants can ask follow-up questions or start a separate task.
+The agent uses up to 5,000 characters of thread context for 30 days.
+
 Protect authorized mailboxes with MFA. An email reply can authorize publication independently of a passkey.
 The model interprets approval and checks conditions against the diff. Test conditional replies,
 quoted messages and requests to wait before granting production access.

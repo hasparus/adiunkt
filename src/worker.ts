@@ -13,7 +13,7 @@ import type { BoardService } from "./assistant.ts";
 import type { PoppyGitHub } from "./github-service.ts";
 
 import { auth, loginPage } from "./auth.ts";
-import { mailbox, validEmoji } from "./avatar.ts";
+import { validEmoji } from "./avatar.ts";
 import { board, event, type Stage } from "./board.ts";
 import { reserveBrowser } from "./browser-budget.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
@@ -381,19 +381,11 @@ export class Poppy extends DurableObject<Env> {
     const subject = (response.subject || job.subject || "Iramako")
       .replaceAll(/[\r\n]/g, " ")
       .slice(0, 150);
-    const mail: EmailMessageBuilder = {
-      from: mailbox("poppy", this.env.INBOX, this.tasks.avatar()),
-      to: job.sender,
-      subject: "notice" in job ? subject : "Re: " + subject.replace(/^(Re: )+/i, ""),
-      ...(await this.tasks.mail(job.sender, response.text)),
-      headers: { "Auto-Submitted": "auto-replied" },
-    };
-    if (response.media)
-      mail.attachments = await attachments(response.media, async (scope, id) =>
-        this.env.DevServer.getByName(scope).file(id),
-      );
-    if (token) mail.replyTo = replyAddress(this.env.INBOX, token);
-    await this.env.EMAIL.send(mail);
+    const files = await attachments(response.media, async (scope, id) =>
+      this.env.DevServer.getByName(scope).file(id),
+    );
+    const title = "notice" in job ? subject : "Re: " + subject.replace(/^(Re: )+/i, "");
+    await this.tasks.send(job, title, response.text, files, token);
     const id = this.current.getStore();
     if (id) this.history.record(id, { kind: "sent", text: response.text });
     await this.ctx.storage.put(key, false);
