@@ -16,6 +16,10 @@ nub run check
 
 `nub run dev` starts the Worker in standby.
 
+`nub run verify` runs the [TLA-TS](https://github.com/aidenybai/tla-ts) models in `test/*.tla.ts`.
+They exercise the Worker’s decision and budget rules under reordered replies, queue retries,
+overlapping calls and rolling quota windows. Bounds are local to each model.
+
 Run `nub run test:browser` after the build to check the review in Chrome.
 Set `CHROME_PATH` to use a local Chromium executable.
 

@@ -1,15 +1,12 @@
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 
+import { maxTokens, reserve, settle } from "./budget.ts";
 import { meter } from "./meter.ts";
 
 type Ledger = {
   get: (key: string) => number | undefined;
   put: (key: string, value: number) => void;
 };
-
-const monthlyNanoUsd = 5_000_000_000;
-const maxTokens = 16_384;
-const reservation = 1_048_576 * 300 + maxTokens * 1200;
 
 function spent(ledger: Ledger, key: string) {
   const value = ledger.get(key);
@@ -28,8 +25,8 @@ export function budgetedFlash(ledger?: Ledger) {
     if (!ledger || model.id !== "deepseek-flash" || model.baseUrl !== provider.baseUrl)
       throw new Error("Unconfigured DeepSeek");
     const key = "deepseek:" + new Date().toISOString().slice(0, 7);
-    const total = spent(ledger, key) + reservation;
-    if (total > monthlyNanoUsd) throw new Error("Monthly inference budget reached");
+    const total = reserve(spent(ledger, key));
+    if (total === null) throw new Error("Monthly inference budget reached");
     ledger.put(key, total);
     const trace = meter.getStore();
     if (trace) {
@@ -63,8 +60,7 @@ export function budgetedFlash(ledger?: Ledger) {
           trace.nano += cost;
           trace.missing--;
         }
-        const current = spent(ledger, key);
-        if (current >= reservation) ledger.put(key, current - reservation + cost);
+        ledger.put(key, settle(spent(ledger, key), cost));
       })
       .catch(() => null);
     return output;

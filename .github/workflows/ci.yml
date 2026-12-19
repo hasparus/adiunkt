@@ -32,5 +32,6 @@ jobs:
       - run: nub run doctor
       - run: nub run format:check
       - run: nub run test
+      - run: nub run verify
       - run: nub run build
       - run: nub run test:browser

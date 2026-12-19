@@ -7,7 +7,8 @@
   "scripts": {
     "test": "node --test --test-isolation=none test/*.test.ts",
     "test:browser": "node --test test/review.browser.ts",
-    "check": "nub run typecheck && nub run lint && nub run doctor && nub run format:check && nub run test && nub run build",
+    "verify": "tla test/approval.tla.ts && tla test/delivery.tla.ts && tla test/inference.tla.ts && tla test/window.tla.ts",
+    "check": "nub run typecheck && nub run lint && nub run doctor && nub run format:check && nub run test && nub run verify && nub run build",
     "build": "cf build --mode github && cf build --mode muminek && cf build --mode mussel && cf build",
     "dev": "cf dev",
     "invite": "node src/invite.ts",
@@ -57,6 +58,7 @@
     "oxlint-tsgolint": "7.0.2007",
     "playwright-core": "1.66.0",
     "react-doctor": "0.9.23",
+    "tla": "0.0.22",
     "tsrs": "0.25.0-ts7.1.0-beta",
     "typescript": "^5.9.3",
     "wrangler": "^4.176.0"

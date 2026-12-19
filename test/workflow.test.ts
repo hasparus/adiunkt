@@ -3,8 +3,9 @@ import { test } from "node:test";
 import { z } from "zod";
 
 import type { Notice } from "../src/admin.ts";
+import type { Ticket } from "../src/review-policy.ts";
 
-import { interpretReply, type Ticket } from "../src/decisions.ts";
+import { interpretReply } from "../src/decisions.ts";
 import { failedChecks, type Review } from "../src/verification.ts";
 import { Workflow } from "../src/workflow.ts";
 

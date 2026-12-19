@@ -2,16 +2,20 @@ import type { Notice } from "./admin.ts";
 import type { github } from "./github.ts";
 
 import { random } from "./auth.ts";
-import {
-  interpretReply,
-  validTicket,
-  type Interpret,
-  type Ticket,
-  type Decision,
-} from "./decisions.ts";
+import { interpretReply, type Interpret } from "./decisions.ts";
 import { mediaFor } from "./media.ts";
 import { answer, type Job } from "./poppy.ts";
-import { authorized, inspectReview, type Grant, type Review } from "./verification.ts";
+import {
+  canReview,
+  resume,
+  decisionEffect,
+  type Decision,
+  activeGrant,
+  validTicket,
+  type Ticket,
+  type Grant,
+} from "./review-policy.ts";
+import { authorized, inspectReview, type Review } from "./verification.ts";
 
 type Pending = { id: string; head: string };
 type Service = {
@@ -64,18 +68,14 @@ export class Workflow {
     await this.s.storage.save(r);
   }
   canReview(r: Review, user: string) {
-    return r.sender === user && (!r.escalation || user === this.s.admin);
+    return canReview(r, user, this.s.admin);
   }
   private async commit(r: Review, choice: Decision) {
     if (!this.canReview(r, r.sender)) throw new Error("Review unavailable");
-    if (r.stage === choice) return status(choice);
-    if (choice === "approve") {
-      if (r.stage !== "ready" && r.stage !== "publishing") throw new Error("Review unavailable");
-      await this.s.git.publish(r.id, r.number, r.head);
-    } else {
-      if (!["ready", "testing", "blocked"].includes(r.stage)) throw new Error("Review unavailable");
-      await this.s.git.close(r.id, r.number, r.head);
-    }
+    const effect = decisionEffect(r.stage, choice);
+    if (effect === "deny") throw new Error("Review unavailable");
+    if (effect === "done") return status(choice);
+    await this.s.git[effect](r.id, r.number, r.head);
     if (r.escalation)
       await this.s.notify({
         notice: "outcome",
@@ -315,7 +315,7 @@ export class Workflow {
     if (
       r.stage === "publishing" &&
       r.grant &&
-      (r.grant.expires <= Date.now() || this.interrupted.has(r.id))
+      !activeGrant(r.grant, r.head, Date.now(), this.interrupted.has(r.id))
     ) {
       r.stage = "ready";
       await this.save(r);
@@ -386,9 +386,10 @@ export class Workflow {
     try {
       if (pending) {
         const r = await this.get(id);
-        if (!r || r.head !== pending.head) return "ignore" as const;
-        if (r.escalation?.requester === job.sender) return await this.handoff(r);
-        if (!this.canReview(r, job.sender)) return "ignore" as const;
+        if (!r) return "ignore" as const;
+        const action = resume(r, pending.head, job.sender, this.s.admin);
+        if (action === "ignore") return "ignore" as const;
+        if (action === "handoff") return await this.handoff(r);
         return await this.finish(job, r);
       }
       if (ticket) return await this.reply(job, id, ticket);
