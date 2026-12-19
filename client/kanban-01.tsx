@@ -48,31 +48,32 @@ function TaskCard({
   return (
     <KanbanItem value={task.id} disabled={saving}>
       <article data-state={task.stage} id={task.id}>
-        <KanbanItemHandle label={"Przenieś " + task.title}>
+        <KanbanItemHandle label={"Przenieś " + task.title}>⠿</KanbanItemHandle>
+        <label className="move">
           <span>{task.label}</span>
-          <h3>{task.title}</h3>
-        </KanbanItemHandle>
-        <select
-          aria-label={"Przenieś: " + task.title}
-          value=""
-          disabled={saving}
-          onChange={(e) => {
-            if (e.target.value)
-              move({
-                activeContainer: value,
-                activeIndex: index,
-                overContainer: e.target.value,
-                overIndex: 0,
-              });
-          }}
-        >
-          <option value="">Przenieś na początek</option>
-          {titles.map((title, i) => (
-            <option key={title} value={i}>
-              {title}
-            </option>
-          ))}
-        </select>
+          <select
+            aria-label={"Przenieś: " + task.title}
+            value=""
+            disabled={saving}
+            onChange={(e) => {
+              if (e.target.value)
+                move({
+                  activeContainer: value,
+                  activeIndex: index,
+                  overContainer: e.target.value,
+                  overIndex: 0,
+                });
+            }}
+          >
+            <option value="">Przenieś na początek</option>
+            {titles.map((title, i) => (
+              <option key={title} value={i}>
+                {title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <h3>{task.title}</h3>
         <p>{task.date}</p>
         {task.metrics && <small>{task.metrics}</small>}
         <footer>

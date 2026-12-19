@@ -236,6 +236,41 @@ test("the board moves cards by drag and keyboard and restores a refused move", a
     "working",
   );
   assert.deepEqual(moves, ["0," + id, "2," + id, "3," + id]);
+  const phone = await browser.newPage(devices["iPhone 13"]);
+  await phone.route("https://example.org/**", async (route) => {
+    if (route.request().method() === "POST") {
+      moves.push(route.request().postData() ?? "");
+      return route.fulfill({ status: 204 });
+    }
+    if (route.request().url().endsWith("/gallery.js"))
+      return route.fulfill({ contentType: "text/javascript", body: gallery });
+    return route.fulfill({ headers: Object.fromEntries(view.headers), body: html });
+  });
+  await phone.goto("https://example.org/tasks/poppy");
+  await phone.locator(".handle").waitFor();
+  await phone.evaluate('document.body.style.minHeight = "200vh"');
+  const session = await phone.context().newCDPSession(phone);
+  async function swipe(selector: string, target: number) {
+    const box = await phone.locator(selector).boundingBox();
+    assert.ok(box);
+    const x = box.x + box.width / 2;
+    const start = box.y + box.height / 2;
+    for (let i = 0; i <= 12; i++) {
+      await session.send("Input.dispatchTouchEvent", {
+        type: i === 0 ? "touchStart" : "touchMove",
+        touchPoints: [{ x, y: start + ((target - start) * i) / 12 }],
+      });
+    }
+    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  const lane = await phone.locator(".lane").nth(2).boundingBox();
+  assert.ok(lane);
+  await swipe(".handle", lane.y + lane.height / 2);
+  await phone.locator(".lane").nth(2).locator(".handle").waitFor({ timeout: 3000 });
+  assert.equal(await phone.evaluate("scrollY"), 0);
+  await swipe("article:not(.overlay) h3", 120);
+  await phone.waitForFunction("scrollY > 0", undefined, { timeout: 3000 });
+  assert.deepEqual(moves.slice(3), ["2," + id]);
 });
 
 test("the private link exchanges its fragment before loading the board", async (t) => {

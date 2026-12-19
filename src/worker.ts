@@ -385,7 +385,7 @@ export class Poppy extends DurableObject<Env> {
       from: mailbox("poppy", this.env.INBOX, this.tasks.avatar()),
       to: job.sender,
       subject: "notice" in job ? subject : "Re: " + subject.replace(/^(Re: )+/i, ""),
-      text: response.text + "\n\nPoppy · Iramako",
+      ...(await this.tasks.mail(job.sender, response.text)),
       headers: { "Auto-Submitted": "auto-replied" },
     };
     if (response.media)

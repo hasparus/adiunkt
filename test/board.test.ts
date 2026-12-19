@@ -78,6 +78,13 @@ test("a new thread gets one receipt and a private, sender-scoped board", async (
   assert.deepEqual(queue, [job.id, other]);
   const key = mails[0]?.text?.split("#")[1]?.slice(0, 48);
   assert.ok(key);
+  const reply = await tasks.mail(job.sender, "<b>test</b> https://example.org/?id=123");
+  for (const mail of [mails[0], reply]) {
+    assert.ok(mail?.html?.includes('poppy · <a href="' + url + "#"));
+    assert.ok(mail?.text?.includes("poppy · Twoje zadania: " + url + "#"));
+  }
+  assert.ok(reply.html.includes('&lt;b&gt;test&lt;/b&gt; <a href="https://example.org/?id=123">'));
+  assert.ok(!reply.html.includes(key));
   assert.equal((await tasks.page(post(key, "", "https://bad.example"))).status, 403);
   const access = await tasks.page(post(key));
   assert.equal(access.status, 204);

@@ -43,9 +43,8 @@ h2 span{margin-left:auto;font-weight:400}span,small,p{color:var(--muted);font-si
 
 main{padding-bottom:100px}body{color-scheme:light dark}
 .lane{min-height:110px;display:flow-root}.lane:empty:after{content:"Brak zadań";display:block;color:var(--muted);font-size:13px;border:1px dashed var(--line);border-radius:16px;text-align:center;padding:24px}
-article{position:relative}.handle{touch-action:none;cursor:grab;padding-right:24px}.handle:focus-visible{outline:2px solid currentColor}.overlay{rotate:1deg}.lane:has([data-dragging=true]){opacity:.9}section[data-over=true] .lane{background:color-mix(in srgb,var(--link) 6%,transparent);border-radius:16px}@media(prefers-reduced-motion:reduce){[data-slot=kanban-item]{transition:none!important}}[data-dragging=true]{opacity:.32}article.overlay{cursor:grabbing;box-shadow:0 10px 24px #1415231a}
-select{appearance:none;position:absolute;inset:0 0 auto auto;color:transparent;width:44px;height:44px;cursor:pointer;border:none;background:none}option{color:CanvasText;background:Canvas}
-article:before{content:"⠿";position:absolute;top:11px;right:16px;color:var(--muted);font-size:17px}
+article{position:relative}.handle{touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;position:absolute;inset:0 0 auto auto;width:48px;height:48px;display:grid;place-items:center;color:var(--muted);font-size:19px;border-radius:14px}.handle:focus-visible{outline:2px solid currentColor}.overlay{rotate:1deg}.lane:has([data-dragging=true]){opacity:.9}section[data-over=true] .lane{background:color-mix(in srgb,var(--link) 6%,transparent);border-radius:16px}@media(prefers-reduced-motion:reduce){[data-slot=kanban-item]{transition:none!important}}[data-dragging=true]{opacity:.32}article.overlay{cursor:grabbing;box-shadow:0 10px 24px #1415231a}
+.move{position:relative;display:inline-block;max-width:calc(100% - 36px)}.move:after{content:"⌄";color:var(--muted);margin-left:5px;font-size:12px}select{appearance:none;position:absolute;top:50%;left:-8px;transform:translateY(-50%);color:transparent;width:calc(100% + 16px);height:44px;cursor:pointer;border:none;background:none}option{color:CanvasText;background:Canvas}
 output{display:block;color:var(--muted);font-size:13px;margin-top:8px}
 @media(max-width:580px){.lane{min-height:56px}.lane:empty:after{padding:14px}}
 #identity button,input{color:inherit;font:inherit;border:0;background:transparent}#identity>button{padding:0;cursor:pointer}#identity [popover]{position:fixed;inset:64px auto auto 16px;margin:0;padding:8px;width:min(330px,92vw);border:1px solid var(--line);border-radius:16px;color:inherit;background:var(--surface);box-shadow:0 12px 40px #0002}
@@ -71,12 +70,6 @@ function item(h: Html.H<never>, task: Card, agent: Agent, repo: string) {
     .attr("data-state", stage)
     .children(
       h.span(labels[stage]),
-      h.select
-        .attr("aria-label", "Przenieś: " + task.subject)
-        .children(
-          h.option.attr("value", "").children("Przenieś na początek"),
-          ...columns.map(([label], index) => h.option.attr("value", String(index)).children(label)),
-        ),
       h.h3(task.subject || "Bez tematu"),
       h.p(date.format(task.created)),
       task.attempts ? h.small(time + " pracy" + (usage.calls ? " · " + amount : "")) : "",

@@ -59,6 +59,9 @@ export class Task extends DurableObject<Env> {
   async accept(job: Job) {
     await this.tasks.accept(job);
   }
+  async mail(sender: string, body: string) {
+    return this.tasks.mail(sender, body);
+  }
   async avatar(value?: string) {
     return this.tasks.avatar(value);
   }
@@ -178,7 +181,7 @@ export class Task extends DurableObject<Env> {
         attachments: await attachments(mail.media, async (scope, id) =>
           this.env.DevServer.getByName(scope).file(id),
         ),
-        text: mail.text + "\n\n" + this.env.AGENT_NAME,
+        ...(await tracker.mail(job.sender, mail.text)),
         headers: { "Auto-Submitted": "auto-replied" },
       });
       stage = storage.kv.get("failed") ? "failed" : storage.kv.get("pr") ? "pr" : "done";

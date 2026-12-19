@@ -77,6 +77,30 @@ export function board(
       pr: task.pr,
     });
   };
+  async function mail(sender: string, body: string) {
+    const token = random();
+    kv.put("access:" + (await digest(token)), { sender, expires: Date.now() + lifetime * 1000 });
+    const link = env.ORIGIN + path + "#" + token;
+    const escape = (value: string) =>
+      value
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    const content = body
+      .split(/(https:\/\/[^\s<>"']+)/g)
+      .map((part, index) => {
+        const safe = escape(part);
+        return index % 2
+          ? '<a href="' + safe + '">' + safe + "</a>"
+          : safe.replaceAll("\n", "<br>");
+      })
+      .join("");
+    return {
+      text: body + "\n\n" + agent + " · Twoje zadania: " + link,
+      html: content + "<p>" + agent + ' · <a href="' + escape(link) + '">Twoje zadania</a></p>',
+    };
+  }
   async function accept(job: Job) {
     if (job.token) {
       await env.JOBS.send(job);
@@ -104,11 +128,6 @@ export function board(
       throw error;
     }
     if (job.threadReply) return;
-    const token = random();
-    kv.put("access:" + (await digest(token)), {
-      sender: job.sender,
-      expires: now + lifetime * 1000,
-    });
     try {
       const headers = {
         "Auto-Submitted": "auto-replied",
@@ -119,14 +138,7 @@ export function board(
         to: job.sender,
         subject: "Re: " + (job.subject || "Zadanie").replaceAll(/[\r\n]/g, " ").slice(0, 150),
         headers,
-        text:
-          "Mam Twoją wiadomość. Dam znać, kiedy skończę.\n\nTwoje zadania: " +
-          env.ORIGIN +
-          path +
-          "#" +
-          token +
-          "\n\n" +
-          agent,
+        ...(await mail(job.sender, "Mam Twoją wiadomość. Dam znać, kiedy skończę.")),
       });
       record(job.id, { kind: "receipt", sent: true });
       event(agent, "receipt_sent", job.id);
@@ -223,5 +235,5 @@ export function board(
       .sort((a, b) => (a.rank ?? -1) - (b.rank ?? -1) || b.updated - a.updated);
     return boardPage(agent, cards, env.REPOSITORY, avatar(), admin, await website?.());
   }
-  return { accept, update, page, avatar };
+  return { mail, accept, update, page, avatar };
 }

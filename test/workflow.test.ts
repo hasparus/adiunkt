@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { z } from "zod";
 
 import type { Notice } from "../src/admin.ts";
-import type { Review } from "../src/verification.ts";
 
 import { interpretReply, type Ticket } from "../src/decisions.ts";
+import { failedChecks, type Review } from "../src/verification.ts";
 import { Workflow } from "../src/workflow.ts";
 
 const reportMail = z.object({ token: z.string() });
@@ -25,6 +25,7 @@ function setup(owner = admin) {
     reason: "",
     interpretations: 0,
     repairs: 0,
+    failedChecks: false,
     waiting: false,
     exhausted: false,
     fulfilled: true,
@@ -78,6 +79,7 @@ function setup(owner = admin) {
       await hooks.inspect?.();
       if (state.exhausted) return { status: "budget" };
       if (state.waiting) return { status: "pending" };
+      if (state.failedChecks) return failedChecks;
       if (state.repairs > 0) {
         state.repairs--;
         return { status: "repair", feedback: "overflow" };
@@ -120,6 +122,15 @@ function setup(owner = admin) {
   }
   return { flow, notices, state, hooks, tickets, reviews, published, closed, revisions, revise };
 }
+test("exhausted checks explain the failure and link the unpublished draft", async () => {
+  const { flow, state, published } = setup();
+  state.failedChecks = true;
+  for (let i = 0; i < 3; i++) assert.equal(await flow.handle(job), "pending");
+  const { text } = z.object({ text: z.string() }).parse(await flow.handle(job));
+  assert.ok(text.includes("testy lub wdrożenie podglądu"));
+  assert.ok(text.includes("https://github.com/example/site/pull/42"));
+  assert.deepEqual(published, []);
+});
 test("two repairs stay on one PR and send one final report", async () => {
   const { flow, state, revisions } = setup();
   state.repairs = 2;

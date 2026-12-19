@@ -6,6 +6,7 @@ import { z } from "zod";
 import { withBrowser } from "./browser-budget.ts";
 
 const viewport = { width: 390, height: 844, isMobile: true, deviceScaleFactor: 1 };
+export const desktop = { width: 1280, height: 900, isMobile: false, deviceScaleFactor: 1 };
 export const geometry = z.object({
   focused: z.boolean(),
   width: z.number().positive(),
@@ -81,7 +82,13 @@ function measure(focus: string) {
   })()`;
 }
 
-export async function inspect(browser: Browser, origin: string, route: string, focus: string) {
+export async function inspect(
+  browser: Browser,
+  origin: string,
+  route: string,
+  focus: string,
+  screen = viewport,
+) {
   const url = captureUrl(origin, route);
   const prefix = new URL(url).origin + "/";
   const page = await browser.newPage();
@@ -108,7 +115,7 @@ export async function inspect(browser: Browser, origin: string, route: string, f
         errors.add("Request interception failed");
       });
     });
-    await page.setViewport(viewport);
+    await page.setViewport(screen);
     const response = await page.goto(url, { waitUntil: "networkidle2", timeout: 25_000 });
     const status = response?.status() ?? 0;
     const metrics = geometry.parse(await page.evaluate(measure(focus)));
@@ -137,11 +144,12 @@ export async function capturePair(
   return withBrowser(
     async () => launch(binding, { guardrails: { allowedDomains } }),
     async (browser) => {
-      const [baseline, candidate] = await Promise.all([
+      const [baseline, candidate, wide] = await Promise.all([
         inspect(browser, before, route, focus),
         inspect(browser, after, route, focus),
+        inspect(browser, after, route, focus, desktop),
       ]);
-      return { before: baseline, after: candidate };
+      return { before: baseline, after: candidate, wide };
     },
   );
 }
@@ -149,10 +157,11 @@ export async function capturePair(
 export function passed(
   metrics: { width: number; text: string; status: number; errors: string[] },
   agentPassed: boolean,
+  screen = viewport,
 ) {
   return (
     agentPassed &&
-    metrics.width <= viewport.width + 1 &&
+    metrics.width <= screen.width + 1 &&
     metrics.text.trim().length > 0 &&
     metrics.status === 200 &&
     metrics.errors.length === 0

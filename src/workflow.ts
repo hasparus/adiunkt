@@ -161,7 +161,11 @@ export class Workflow {
     if (r.stage === "blocked")
       return this.report(
         r,
-        r.browserLimit ? browserLimitMessage : problem + " Napisz, co poprawić.",
+        r.browserLimit
+          ? browserLimitMessage
+          : r.checksFailed
+            ? "Nie powiodły się testy lub wdrożenie podglądu. Niczego nie opublikowałam."
+            : problem,
         true,
       );
     return { text: "Sprawdź stan zmian: " + this.link(r.id) };
@@ -290,7 +294,7 @@ export class Workflow {
           });
           if (next === "pending") return next;
         }
-        return this.block(r);
+        return this.block("checksFailed" in check ? { ...r, checksFailed: true } : r);
       }
       r = { ...r, stage: "ready" };
       if (check.reason && r.sender !== this.s.admin) {
@@ -340,7 +344,17 @@ export class Workflow {
         expires: Date.now() + week,
       });
     }
-    if (blocked) return { subject: r.subject, token: r.token, text: intro.trim() };
+    if (blocked)
+      return {
+        subject: r.subject,
+        token: r.token,
+        text:
+          intro.trim() +
+          "\n\nZmiany: https://github.com/" +
+          this.s.repository +
+          "/pull/" +
+          r.number,
+      };
     return {
       subject: r.subject,
       ...(r.media && { media: r.media }),
