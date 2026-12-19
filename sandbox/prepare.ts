@@ -1,27 +1,23 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, renameSync } from "node:fs";
+import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { json } from "node:stream/consumers";
 
-function prepare() {
-  const locks = ["bun.lock", "package-lock.json"].filter((file) => existsSync("/app/" + file));
-  const [lock] = locks;
-  if (!lock || locks.length !== 1) return 2;
-  for (const name of ["package.json", lock]) {
-    const source = "/app/" + name;
-    if (!lstatSync(source).isFile()) return 2;
-    copyFileSync(source, name);
-  }
+import { dependencies } from "./protocol.ts";
 
-  if (lock === "bun.lock") {
+const { manifest, lockfile, lock } = dependencies.parse(await json(process.stdin));
+const dir = mkdtempSync("/deps/install-");
+const options = { cwd: dir, env: { ...process.env, HOME: dir }, stdio: "inherit" } as const;
+try {
+  writeFileSync(dir + "/package.json", manifest);
+  writeFileSync(dir + "/" + lockfile, lock);
+  if (lockfile === "bun.lock") {
     const args = ["install", "--frozen-lockfile", "--ignore-scripts", "--network-concurrency=12"];
-    const first = spawnSync("bun", args, { stdio: "inherit" });
-    if (first.status !== 0) execFileSync("bun", args, { stdio: "inherit" });
+    const first = spawnSync("bun", args, options);
+    if (first.status !== 0) execFileSync("bun", args, options);
   } else {
-    execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
-      stdio: "inherit",
-    });
+    execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], options);
   }
-  if (existsSync("node_modules")) renameSync("node_modules", "/app/node_modules");
-  return 0;
+  if (existsSync(dir + "/node_modules")) renameSync(dir + "/node_modules", "/app/node_modules");
+} finally {
+  rmSync(dir, { recursive: true, force: true });
 }
-
-process.exitCode = prepare();

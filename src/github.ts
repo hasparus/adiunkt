@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { dependencies, type Dependencies } from "../sandbox/protocol.ts";
 import { deploymentOrigin, trustedDeployment } from "./deployments.ts";
 import {
   applyChange,
@@ -127,6 +128,9 @@ export function github(
   }
   async function read(base: string, path: string) {
     if (!permits(path)) throw new Error("Outside workspace");
+    return contents(base, path, 500_000);
+  }
+  async function contents(base: string, path: string, max: number) {
     const result = await api(
       "/contents/" + path.split("/").map(encodeURIComponent).join("/") + "?ref=" + sha.parse(base),
       undefined,
@@ -138,7 +142,7 @@ export function github(
       .object({
         type: z.literal("file"),
         encoding: z.literal("base64"),
-        content: z.string().max(500_000),
+        content: z.string().max(max),
       })
       .parse(result);
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
@@ -380,6 +384,7 @@ export function github(
     return { number: created.number, head: revision };
   }
 
+  let previous: { base: string; files: Dependencies } | undefined;
   let homepage: URL | null = null;
   let refreshAt = 0;
   return {
@@ -400,6 +405,23 @@ export function github(
       return homepage;
     },
     read,
+    async dependencies(base: string) {
+      if (previous?.base === base) return previous.files;
+      const [manifest, bun, npm] = await Promise.all([
+        contents(base, "package.json", 1_500_000),
+        contents(base, "bun.lock", 1_500_000),
+        contents(base, "package-lock.json", 1_500_000),
+      ]);
+      if (!manifest || (bun === null) === (npm === null))
+        throw new Error("Preview requires package.json and one bun.lock or package-lock.json");
+      const files = dependencies.parse({
+        manifest,
+        lockfile: bun === null ? "package-lock.json" : "bun.lock",
+        lock: bun ?? npm,
+      });
+      previous = { base, files };
+      return files;
+    },
     review,
     async disposition(id: string, number: number, expected: string) {
       const pr = await scopedPull(id, number, expected);

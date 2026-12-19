@@ -57,7 +57,7 @@ export async function archive(repository: string, base: string, token: string) {
     !url.pathname.startsWith("/" + repository + "/")
   )
     throw new Error("Invalid archive host");
-  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(60_000) });
+  const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(150_000) });
   if (!response.ok || !response.body) throw new Error("Archive unavailable");
   return response.body;
 }

@@ -1,3 +1,5 @@
+import type { Dependencies } from "../sandbox/protocol.ts";
+
 export const registry = "registry.npmjs.org";
 
 export async function tarball(request: Request) {
@@ -17,13 +19,17 @@ export async function install(
   packages: Fetcher,
   deny: Fetcher,
   signal: AbortSignal,
+  dependencies: Dependencies,
 ) {
+  const stdin = Response.json(dependencies).body;
+  if (!stdin) throw new Error("Missing preview dependencies");
   await container.interceptOutboundHttps(registry, packages);
   try {
     const process = await container.exec(["node", "/runner/prepare.ts"], {
       cwd: "/deps",
       user: "node",
       signal,
+      stdin,
       stdout: "ignore",
       stderr: "ignore",
       env: {
@@ -32,7 +38,6 @@ export async function install(
       },
     });
     const status = await process.exitCode;
-    if (status === 2) throw new Error("Preview requires one bun.lock or package-lock.json");
     if (status !== 0) throw new Error("Could not install frozen preview dependencies from npm");
   } finally {
     await container.interceptOutboundHttps(registry, deny);

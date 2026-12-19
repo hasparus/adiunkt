@@ -161,6 +161,7 @@ class Adiunkt extends DurableObject<Env> {
             { DevServer: this.env.DevServer, REPOSITORY: this.profile.repository },
             scope,
             this.git,
+            this.ctx.storage.kv,
             this.token,
           ),
         instructions: this.instructions(),

@@ -116,12 +116,20 @@ registering an inbox. The same image handles projects with a root `package.json`
 and exactly one of `bun.lock` or `package-lock.json`. Use public npm dependencies.
 Private registries, workspaces and dependencies that need install scripts are unsupported.
 
-Each inspection starts a fresh container. Adiunkt installs the pinned revision’s
-dependencies with lifecycle scripts disabled. During installation a [Cloudflare
-intercept](https://developers.cloudflare.com/containers/configuration/outbound-traffic/#change-policies-at-runtime)
-allows only npm tarball downloads. It closes before project code runs.
-Changing dependencies on the default branch needs no image rebuild.
+Each inspection boots a fresh container. Each inbox keeps one [immutable snapshot](https://developers.cloudflare.com/containers/guides/snapshots/)
+of installed dependencies. A change to the repository, container image, manifest or lockfile
+invalidates it. Snapshots expire after 30 days without a restore.
+
+On a miss, Adiunkt reads the manifests at the pinned revision, disables lifecycle scripts
+and allows only npm tarball downloads through a [Cloudflare intercept](https://developers.cloudflare.com/containers/configuration/outbound-traffic/#change-policies-at-runtime).
+It closes registry access and discards the install directory before taking the snapshot.
+The checkout, edits, setup scripts and browser run afterwards, offline.
 Trial edits cannot change the manifest or lockfile.
+
+Workers Logs records `preview` events with `cache` (hit, miss, rebuild or unavailable),
+`startupMs`, `saveMs`, snapshot `bytes` and total `elapsedMs`. Compare startup times
+for the same inbox. A failed restore consumes a start and retries from the image if
+budget remains. A failed save leaves the current preview usable.
 
 The runner calls `dev` with `--host 127.0.0.1 --port 6174`, or `start-web` with
 `--port 6174`. For custom startup add either script to the project’s `package.json`.

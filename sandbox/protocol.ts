@@ -56,3 +56,10 @@ export function launch(settings: z.output<typeof webSettings>, source: string, b
     command: settings.command ?? start(),
   };
 }
+
+export const dependencies = z.strictObject({
+  manifest: z.string().min(1),
+  lockfile: z.enum(["bun.lock", "package-lock.json"]),
+  lock: z.string().min(1),
+});
+export type Dependencies = z.infer<typeof dependencies>;
