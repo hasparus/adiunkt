@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { digest, loginPage, random, sessions } from "../src/auth.ts";
-import { receive } from "../src/poppy.ts";
+import { receive } from "../src/project.ts";
 
 const sender = "irena@example.net";
 const inbox = "poppy@example.org";
@@ -50,7 +50,9 @@ test("only unambiguous authentication results count", async () => {
 test("sessions expire on sender removal or invitation reassignment", async () => {
   const token = random();
   const id = "session:" + (await digest(token));
-  const req = new Request("https://example.org", { headers: { cookie: "__Host-poppy=" + token } });
+  const req = new Request("https://example.org", {
+    headers: { cookie: "__Host-adiunkt=" + token },
+  });
   const storage = {
     async get(name: string) {
       if (name === id) return { key: "passkey:1", expires: Date.now() + 60_000 };

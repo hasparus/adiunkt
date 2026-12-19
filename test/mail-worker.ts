@@ -1,9 +1,13 @@
+import { digest } from "../src/auth.ts";
 import handler, { Poppy as Agent } from "../src/worker.ts";
+
+export { DevServer } from "../src/dev-server.ts";
+export { Directory, GitHub } from "../src/github-service.ts";
 
 type Env = Parameters<typeof handler.email>[1];
 
 export class Poppy extends Agent {
-  constructor(ctx: DurableObjectState, env: Env) {
+  constructor(ctx: DurableObjectState, env: Env & { SEED: string }) {
     super(
       ctx,
       Object.assign({}, env, {
@@ -17,12 +21,25 @@ export class Poppy extends Agent {
             return result.json();
           },
         },
-        GITHUB: {
-          issueToken: async () => ({ token: "fake-token", refreshAt: Date.now() + 60_000 }),
-        },
-        DevServer: { getByName: () => ({ confirm: async () => true }) },
       }),
     );
+    if (env.SEED !== "yes") return;
+    void ctx.blockConcurrencyWhile(async () => {
+      ctx.storage.kv.put("device:admin", { email: env.ADMIN_EMAIL, expires: 1 });
+      ctx.storage.kv.put("used:admin", true);
+      ctx.storage.kv.put("device:editor", { email: "editor@example.org", expires: 1 });
+      ctx.storage.kv.put("used:editor", true);
+      ctx.storage.kv.put("editor-key", { email: "editor@example.org", invite: "editor" });
+      ctx.storage.kv.put("session:" + (await digest("b".repeat(48))), {
+        expires: Date.now() + 60_000,
+        key: "editor-key",
+      });
+      ctx.storage.kv.put("session:" + (await digest("a".repeat(48))), {
+        expires: Date.now() + 60000,
+        key: "fixture",
+      });
+      ctx.storage.kv.put("fixture", { email: env.ADMIN_EMAIL, invite: "admin" });
+    });
   }
 }
 

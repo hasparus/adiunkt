@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { github } from "./github.ts";
 
 import { browserInput } from "../sandbox/protocol.ts";
-import { edits, applyChange, allowedPath, sourcePath } from "./poppy.ts";
+import { edits, applyChange, allowedPath } from "./project.ts";
 export const inspection = browserInput.extend({ changes: edits.default([]) });
 export type Inspection = z.infer<typeof inspection>;
 export const capture = z.object({
@@ -30,10 +30,9 @@ export async function overlay(
   git: Pick<ReturnType<typeof github>, "read">,
   base: string,
   query: Inspection,
-  site: boolean,
 ) {
   const files = new Map<string, string | null>();
-  const permits = site ? allowedPath : sourcePath;
+  const permits = allowedPath;
   for (const edit of query.changes) {
     if (!permits(edit.path) || ["package.json", "bun.lock", "nub.lock"].includes(edit.path))
       throw new Error("Unsupported preview path");

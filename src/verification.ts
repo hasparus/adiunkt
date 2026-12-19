@@ -6,7 +6,7 @@ import type { Interpret } from "./decisions.ts";
 import type { github } from "./github.ts";
 import type { Media } from "./media.ts";
 
-import { escalationReason, impact } from "./admin.ts";
+import { escalationReason, impact, impactReason } from "./admin.ts";
 import { activeGrant, type Grant, type Stage } from "./review-policy.ts";
 import { capturePair, desktop, passed, shotKey } from "./shots.ts";
 
@@ -31,6 +31,8 @@ export type Review = {
   source?: string;
   browserLimit?: boolean;
   checksFailed?: boolean;
+  blocker?: string;
+  questions?: string;
   stage: Stage;
 };
 export type CheckInput = {
@@ -46,22 +48,41 @@ type Git = ReturnType<typeof github>;
 export const failedChecks = {
   status: "repair",
   checksFailed: true,
+  reason: "nie przeszły testy lub wdrożenie podglądu.",
   feedback: "CI or preview deployment failed. Inspect the edited files for build and type errors.",
 } as const;
+function pageFailure(
+  page: { width: number; status: number; text: string; errors: string[]; brokenImages: number },
+  width: number,
+) {
+  if (page.status !== 200) return "podgląd zwrócił kod " + page.status + ".";
+  if (page.brokenImages) return "na podglądzie nie wczytują się wszystkie zdjęcia.";
+  if (page.errors.length > 0) return "przeglądarka zgłosiła błędy podczas otwierania strony.";
+  if (!page.text.trim()) return "w podglądzie nie ma widocznej treści.";
+  return "strona jest o " + (page.width - width) + " px za szeroka dla ekranu " + width + " px.";
+}
 export async function inspectReview(
   r: Review,
   git: Git,
   env: { BROWSER: BrowserWorker; SHOTS: R2Bucket },
-  reserve: () => boolean,
+  reserve: () => boolean | Promise<boolean>,
   audit: Audit,
   evidence?: (media: Media) => Promise<string[]>,
+  prOnly = false,
 ) {
   const checks = await git.review(r.id, r.number, r.head);
-  if (checks.failed) return failedChecks;
-  if (!checks.ready) return { status: "pending" } as const;
+  if (checks.failed)
+    return {
+      ...failedChecks,
+      reason: checks.failure,
+      feedback: [checks.failure, failedChecks.feedback, checks.details].join("\n"),
+    };
+  if (!checks.ready && !(prOnly && checks.noChecks)) return { status: "pending" } as const;
   const assessment = z.strictObject({ pass: z.boolean(), impact, feedback: z.string().max(2500) });
   let verdict: z.infer<typeof assessment>;
-  if (r.media) {
+  const origin = !r.media && checks.preview ? await git.deploymentUrl(r.base, "production") : null;
+  if (r.media || !origin || !checks.preview) {
+    r.media ??= { scope: r.id, items: [] };
     const diff = await git.diff(r.base, r.head);
     const images = (await evidence?.(r.media)) ?? [];
     verdict = assessment.parse(
@@ -79,9 +100,6 @@ export async function inspectReview(
     );
     if (!verdict.pass) return { status: "repair", feedback: verdict.feedback } as const;
   } else {
-    if (!checks.preview) return { status: "pending" } as const;
-    const origin = await git.deploymentUrl(r.base, "production");
-    if (!origin) return { status: "pending" } as const;
     const pair = await capturePair(env.BROWSER, origin, checks.preview, r.route, r.focus, reserve);
     if (!pair) return { status: "budget" } as const;
     const { before, after, wide } = pair;
@@ -108,11 +126,19 @@ export async function inspectReview(
       ),
     );
     if (
+      after.metrics.brokenImages > 0 ||
+      wide.metrics.brokenImages > 0 ||
       !passed(after.metrics, verdict.pass, undefined, before.metrics) ||
       !passed(wide.metrics, true, desktop)
     )
       return {
         status: "repair",
+        reason:
+          after.metrics.brokenImages > 0 || !passed(after.metrics, true, undefined, before.metrics)
+            ? pageFailure(after.metrics, 390)
+            : wide.metrics.brokenImages > 0 || !passed(wide.metrics, true, desktop)
+              ? pageFailure(wide.metrics, 1280)
+              : verdict.feedback,
         feedback:
           verdict.feedback +
           " " +
@@ -134,8 +160,14 @@ export async function inspectReview(
       ),
     );
   }
-  const [beforeCatalog, afterCatalog, homepage, products] = await Promise.all([
-    git.read(r.base, "src/data/products.ts"),
+  if (prOnly) return { status: "passed", reason: undefined, noChecks: checks.noChecks } as const;
+  const beforeCatalog = await git.read(r.base, "src/data/products.ts");
+  if (!beforeCatalog)
+    return {
+      status: "passed",
+      reason: verdict.impact === "routine" ? undefined : impactReason(verdict.impact),
+    } as const;
+  const [afterCatalog, homepage, products] = await Promise.all([
     git.read(r.head, "src/data/products.ts"),
     git.read(r.head, "src/pages/index.astro"),
     git.read(r.head, "src/pages/produkty/[slug].astro"),

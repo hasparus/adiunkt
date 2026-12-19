@@ -4,6 +4,7 @@ import { launch } from "@cloudflare/puppeteer";
 import { z } from "zod";
 
 import { withBrowser } from "./browser-budget.ts";
+import { deploymentOrigin } from "./deployments.ts";
 
 const viewport = { width: 390, height: 844, isMobile: true, deviceScaleFactor: 1 };
 export const desktop = { width: 1280, height: 900, isMobile: false, deviceScaleFactor: 1 };
@@ -16,11 +17,7 @@ export const geometry = z.object({
 });
 
 export function captureUrl(origin: string, route: string) {
-  if (
-    !/^https:\/\/[a-z0-9-]+\.vercel\.app\/?$/.test(origin) ||
-    !/^\/[\w/-]*$/.test(route) ||
-    route.startsWith("//")
-  )
+  if (!deploymentOrigin(origin) || !/^\/[\w/-]*$/.test(route) || route.startsWith("//"))
     throw new Error("Invalid capture URL");
   return new URL(route, origin).href;
 }
@@ -135,12 +132,12 @@ export async function capturePair(
   after: string,
   route: string,
   focus: string,
-  reserve: () => boolean,
+  reserve: () => boolean | Promise<boolean>,
 ) {
   const allowedDomains = [before, after].map(
     (origin) => new URL(captureUrl(origin, route)).hostname,
   );
-  if (!reserve()) return null;
+  if (!(await reserve())) return null;
   return withBrowser(
     async () => launch(binding, { guardrails: { allowedDomains } }),
     async (browser) => {

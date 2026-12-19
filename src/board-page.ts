@@ -3,9 +3,10 @@ import { Html, HtmlServer } from "effect/ui/html";
 
 import type { Agent, Card, Stage } from "./board.ts";
 
-import { avatars } from "./avatar.ts";
+import { defaultAvatar } from "./avatar.ts";
 
 const labels: Record<Stage, string> = {
+  waiting: "Czekam na odpowiedź",
   queued: "W kolejce",
   working: "Pracuję",
   testing: "Sprawdzam zmiany",
@@ -21,7 +22,7 @@ const labels: Record<Stage, string> = {
 const columns: readonly [string, Stage[]][] = [
   ["W kolejce", ["queued"]],
   ["W toku", ["working", "testing", "publishing"]],
-  ["Do sprawdzenia", ["ready", "blocked", "failed", "pr"]],
+  ["Do sprawdzenia", ["waiting", "ready", "blocked", "failed", "pr"]],
   ["Zakończone", ["approve", "reject", "done"]],
 ];
 const date = new Intl.DateTimeFormat("pl-PL", {
@@ -47,6 +48,7 @@ article{position:relative}.handle{touch-action:none;cursor:grab;user-select:none
 .move{position:relative;display:inline-block;max-width:calc(100% - 36px)}.move:after{content:"⌄";color:var(--muted);margin-left:5px;font-size:12px}select{appearance:none;position:absolute;top:50%;left:-8px;transform:translateY(-50%);color:transparent;width:calc(100% + 16px);height:44px;cursor:pointer;border:none;background:none}option{color:CanvasText;background:Canvas}
 output{display:block;color:var(--muted);font-size:13px;margin-top:8px}
 @media(max-width:580px){.lane{min-height:56px}.lane:empty:after{padding:14px}}
+.identity{display:flex;align-items:center;gap:4px;flex-shrink:0}#switch-agent{position:static;appearance:auto;width:auto;height:44px;transform:none;font:inherit;color:inherit;background:transparent;border:0;max-width:35vw}header{flex-wrap:wrap;gap:8px}nav{flex-wrap:wrap;gap:12px}
 #identity button,input{color:inherit;font:inherit;border:0;background:transparent}#identity>button{padding:0;cursor:pointer}#identity [popover]{position:fixed;inset:64px auto auto 16px;margin:0;padding:8px;width:min(330px,92vw);border:1px solid var(--line);border-radius:16px;color:inherit;background:var(--surface);box-shadow:0 12px 40px #0002}
 [data-slot=emoji-picker]{display:flex;flex-direction:column;height:min(360px,65dvh);font-weight:400}
 [data-slot=emoji-picker-search]{padding:10px;width:100%;border-bottom:1px solid var(--line)}
@@ -55,7 +57,7 @@ output{display:block;color:var(--muted);font-size:13px;margin-top:8px}
 #identity [data-slot=emoji-picker-emoji]{cursor:pointer;width:min(37px,10vw);height:38px;font-size:21px;display:grid;place-items:center;padding:0;border-radius:9px}
 #identity [data-active]{background:var(--line)}
 `;
-function item(h: Html.H<never>, task: Card, agent: Agent, repo: string) {
+function item(h: Html.H<never>, task: Card, agent: Agent, repo: string, review: boolean) {
   const { stage, id, usage, pr } = task;
   const seconds = Math.round(task.elapsed / 1000);
   const time =
@@ -74,7 +76,9 @@ function item(h: Html.H<never>, task: Card, agent: Agent, repo: string) {
       h.p(date.format(task.created)),
       task.attempts ? h.small(time + " pracy" + (usage.calls ? " · " + amount : "")) : "",
       h.footer(
-        pr && agent === "poppy" ? h.a.attr("href", "/?id=" + id).children("Zobacz propozycję") : "",
+        pr && stage !== "pr" && review
+          ? h.a.attr("href", "/?id=" + id + "&inbox=" + agent).children("Zobacz propozycję")
+          : "",
         pr
           ? h.a.attr("href", "https://github.com/" + repo + "/pull/" + pr).children("PR #" + pr)
           : "",
@@ -85,9 +89,11 @@ export async function boardPage(
   agent: Agent,
   cards: Card[] | null,
   repo: string,
-  emoji = avatars[agent],
-  admin = false,
+  emoji = defaultAvatar,
+  editable = false,
   website?: URL | null,
+  review = true,
+  choices: string[] = [],
 ) {
   const App = Html.component({
     name: "Board",
@@ -99,22 +105,37 @@ export async function boardPage(
     view: (h) =>
       h.main.class("proposal").children(
         h.header(
-          admin
-            ? h.strong
-                .attr("id", "identity")
-                .attr("data-agent", agent)
-                .attr("data-emoji", emoji)
-                .children(emoji + " " + agent)
-            : h.strong(emoji + " " + agent),
+          h.div.class("identity").children(
+            editable
+              ? h.strong
+                  .attr("id", "identity")
+                  .attr("data-agent", agent)
+                  .attr("data-emoji", emoji)
+                  .attr("data-multiple", choices.length > 1 ? "yes" : "no")
+                  .children(choices.length > 1 ? emoji : emoji + " " + agent)
+              : h.strong(emoji + " " + agent),
+            choices.length > 1
+              ? h.select
+                  .attr("id", "switch-agent")
+                  .attr("aria-label", "Agent")
+                  .children(
+                    ...[agent, ...choices.filter((n) => n !== agent)].map((n) =>
+                      h.option.attr("value", n).children(n),
+                    ),
+                  )
+              : "",
+          ),
+
           cards
             ? h.nav.attr("aria-label", "Projekt").children(
                 h.a
                   .attr("href", "https://github.com/" + repo)
                   .attr("title", repo)
                   .children("GitHub"),
+                h.a.attr("href", "/settings?edit=" + agent).children("ustawienia"),
                 website ? h.a.attr("href", website.href).children(website.hostname) : "",
               )
-            : h.h1("Twoje zadania"),
+            : h.h1("tablica zadań"),
         ),
         cards
           ? h.div.class("grid").children(
@@ -127,7 +148,7 @@ export async function boardPage(
                   h.div
                     .class("lane")
                     .attr("data-lane", String(index))
-                    .children(...tasks.map((task) => item(h, task, agent, repo))),
+                    .children(...tasks.map((task) => item(h, task, agent, repo, review))),
                 );
               }),
             )
@@ -139,14 +160,14 @@ export async function boardPage(
   );
 
   return new Response(
-    `<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${agent} · Zadania</title><style>${style}</style><body>${html}<script defer src="/gallery.js"></script></body></html>`,
+    `<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${agent} · tablica zadań</title><style>${style}</style><body>${html}<script defer src="/gallery.js"></script></body></html>`,
     {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "private, no-store",
         "Referrer-Policy": "no-referrer",
         "X-Robots-Tag": "noindex",
-        "Content-Security-Policy": `default-src 'none'; img-src 'self' data:; script-src 'self'; connect-src 'self'${admin ? " https://cdn.jsdelivr.net/npm/emojibase-data@18.0.0/pl/" : ""}; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'`,
+        "Content-Security-Policy": `default-src 'none'; img-src 'self' data:; script-src 'self'; connect-src 'self'${editable ? " https://cdn.jsdelivr.net/npm/emojibase-data@18.0.0/pl/" : ""}; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'`,
       },
     },
   );

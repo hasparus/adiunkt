@@ -1,6 +1,14 @@
 import { z } from "zod";
 
-import { applyChange, allowedPath, sourcePath, canPublish, type Change } from "./poppy.ts";
+import { deploymentOrigin, trustedDeployment } from "./deployments.ts";
+import {
+  applyChange,
+  allowedPath,
+  canPublish,
+  type Change,
+  type PullRequest,
+  pullRequest,
+} from "./project.ts";
 import { selectedRepository } from "./repositories.ts";
 import { alreadyApplied } from "./review-policy.ts";
 
@@ -18,7 +26,7 @@ const comparison = z.object({
   files: z
     .array(
       z.object({
-        filename: z.string().refine(allowedPath),
+        filename: z.string(),
         truncated: z.literal(false).optional(),
         status: z.enum(["added", "modified", "removed"]),
         additions: z.int().nonnegative(),
@@ -45,7 +53,12 @@ function branchName(agent: string, id: string) {
   return agent + "/" + id;
 }
 
-function formatDiff(diff: z.infer<typeof comparison>, from: string, to: string) {
+function formatDiff(
+  diff: z.infer<typeof comparison>,
+  from: string,
+  to: string,
+  permits: (path: string) => boolean,
+) {
   if (
     diff.base_commit.sha !== from ||
     diff.merge_base_commit.sha !== from ||
@@ -56,6 +69,7 @@ function formatDiff(diff: z.infer<typeof comparison>, from: string, to: string) 
   const text = diff.files
     .map(({ filename, status, additions, deletions, changes, patch }) => {
       if (
+        !permits(filename) ||
         additions + deletions !== changes ||
         (patch.match(/^\+/gm)?.length ?? 0) !== additions ||
         (patch.match(/^-/gm)?.length ?? 0) !== deletions
@@ -71,12 +85,12 @@ function formatDiff(diff: z.infer<typeof comparison>, from: string, to: string) 
 export function github(
   repository: string,
   getToken: (invalid?: string) => Promise<string>,
-  agent: "poppy" | "muminek" | "mussel" = "poppy",
-  requirePreview = true,
+  agent = "adiunkt",
+  discoverPreview = true,
+  branches?: Pick<SyncKvStorage, "get" | "put">,
 ) {
-  const title =
-    agent === "poppy" ? "Poppy · zmiany w witrynie Iramako" : agent + " · propozycja zmian";
-  const permits = agent === "poppy" ? allowedPath : sourcePath;
+  const permits = allowedPath;
+  const branchFor = (id: string) => branches?.get<string>("branch:" + id) ?? branchName(agent, id);
   const { owner } = selectedRepository(repository, repository);
   const pull = z.object({
     number: z.int().positive(),
@@ -146,21 +160,24 @@ export function github(
     const match = deployments.find(
       (d) =>
         d.sha === expected &&
-        d.environment.toLowerCase() === environment &&
-        d.creator?.login === "vercel[bot]",
+        (d.environment.toLowerCase() === environment ||
+          (environment === "preview" && /^preview[-/ ]/i.test(d.environment))) &&
+        trustedDeployment(d.creator?.login),
     );
-    if (!match) return { url: null, failed: false };
+    if (!match) return { url: null, failed: false, pending: false };
     const [status] = z
       .array(z.object({ creator, state: z.string(), environment_url: z.string().nullish() }))
       .parse(await api("/deployments/" + match.id + "/statuses?per_page=1"));
-    if (status?.creator?.login !== "vercel[bot]") return { url: null, failed: false };
+    if (!status || !status.creator || status.creator.login !== match.creator?.login)
+      return { url: null, failed: false, pending: true };
     const url = status.environment_url;
     return {
       url:
-        status.state === "success" && url && /^https:\/\/[a-z0-9-]+\.vercel\.app\/?$/.test(url)
+        status.state === "success" && url && deploymentOrigin(url, status.creator.login)
           ? url
           : null,
       failed: failures.has(status.state),
+      pending: ["pending", "queued", "in_progress"].includes(status.state),
     };
   }
 
@@ -170,7 +187,7 @@ export function github(
       close ? await api(route, { state: "closed" }, "PATCH") : await api(route),
     );
     if (expected !== undefined && pr.head.sha !== expected) throw new Error("PR changed");
-    if (pr.number !== number || pr.head.ref !== branchName(agent, id))
+    if (pr.number !== number || pr.head.ref !== branchFor(id))
       throw new Error("Unexpected pull request");
     return pr;
   }
@@ -187,7 +204,9 @@ export function github(
     const [statusData, runData, preview] = await Promise.all([
       api("/commits/" + expected + "/status"),
       api("/commits/" + expected + "/check-runs?per_page=100"),
-      requirePreview ? deployment(expected, "preview") : { url: null, failed: false },
+      discoverPreview
+        ? deployment(expected, "preview")
+        : { url: null, failed: false, pending: false },
     ]);
     const statuses = z
       .object({ state: z.string(), statuses: z.array(z.unknown()) })
@@ -195,9 +214,28 @@ export function github(
     const runs = z
       .object({
         total_count: z.int(),
-        check_runs: z.array(z.object({ conclusion: z.string().nullable() })),
+        check_runs: z.array(
+          z.object({
+            conclusion: z.string().nullable(),
+            name: z.string().optional(),
+            output: z
+              .object({ title: z.string().nullish(), summary: z.string().nullish() })
+              .nullish(),
+          }),
+        ),
       })
       .parse(runData);
+    const failedRuns = runs.check_runs.filter((run) => failures.has(run.conclusion ?? ""));
+    const details = failedRuns
+      .slice(0, 3)
+      .map((run) =>
+        [run.name, run.output?.title, run.output?.summary].filter(Boolean).join(" ").slice(0, 1000),
+      )
+      .join("\n");
+    const names = failedRuns
+      .map((run) => run.name)
+      .filter((name) => name && /^[\p{L}\d ._()/-]{1,60}$/u.test(name))
+      .slice(0, 3);
     const checks = runs.check_runs.map((c) => c.conclusion ?? "pending");
     if (statuses.statuses.length > 0) checks.push(statuses.state);
     return {
@@ -205,11 +243,25 @@ export function github(
       head: expected,
       preview: preview.url,
       failed: preview.failed || checks.some((c) => failures.has(c)),
+      details,
+      failure: preview.failed
+        ? "nie udało się wdrożyć podglądu strony."
+        : names.length
+          ? "nie przeszły kontrole na githubie: " + names.join(", ") + "."
+          : "nie przeszły kontrole na githubie.",
+      noChecks:
+        checks.length === 0 &&
+        runs.total_count === 0 &&
+        !preview.pending &&
+        !pr.draft &&
+        pr.mergeable !== false &&
+        pr.mergeable !== null,
       ready:
         !pr.draft &&
         pr.mergeable !== false &&
         pr.mergeable !== null &&
-        (!requirePreview || preview.url !== null) &&
+        !preview.pending &&
+        !preview.failed &&
         runs.total_count === runs.check_runs.length &&
         canPublish(pr.state, pr.head.sha, expected, checks),
     };
@@ -244,14 +296,44 @@ export function github(
     return head;
   }
 
+  async function chooseBranch(id: string, slug: string) {
+    if (!branches) throw new Error("Missing branch storage");
+    for (let n = 1; n <= 30; n++) {
+      const name = branchName(agent, slug + (n === 1 ? "" : "-" + n));
+      if (branches.get("owner:" + name)) continue;
+      const ref = await api("/git/ref/heads/" + name, undefined, "GET", true);
+      if (ref) continue;
+      const existing = z
+        .array(z.unknown())
+        .parse(
+          await api(
+            "/pulls?state=all&head=" + encodeURIComponent(owner + ":" + name) + "&per_page=2",
+          ),
+        );
+      if (existing.length || branches.get("owner:" + name)) continue;
+      const assigned = branches.get<string>("branch:" + id);
+      if (assigned) return assigned;
+      branches.put("owner:" + name, id);
+      branches.put("branch:" + id, name);
+      return name;
+    }
+    throw new Error("No available branch name");
+  }
   async function propose(
     id: string,
     base: string,
     tree: string,
     changes: Change[],
     existing?: number,
+    details?: PullRequest,
   ) {
-    const head = branchName(agent, id);
+    const meta = branches ? pullRequest.parse(details) : details;
+    const title = meta?.title ?? "Update " + changes[0]?.path;
+    const body = meta ? meta.description + "\n\n## Test plan\n\n" + meta.testPlan : "";
+    const head =
+      branches && meta && existing === undefined && !branches.get("branch:" + id)
+        ? await chooseBranch(id, meta.branch)
+        : branchFor(id);
     const pr =
       existing === undefined
         ? z
@@ -264,9 +346,12 @@ export function github(
             )[0]
         : pull.parse(await scopedPull(id, existing));
     if (pr && pr.head.ref !== head) throw new Error("Unexpected branch");
+
     const next = await buildTree(sha.parse(base), tree, changes);
     if (pr && (existing === undefined || pr.head.sha !== base)) {
-      return { number: pr.number, head: await recover(pr.head.sha, base, next) };
+      const recovered = await recover(pr.head.sha, base, next);
+      if (existing && meta) await api("/pulls/" + pr.number, { title, body }, "PATCH");
+      return { number: pr.number, head: recovered };
     }
     const previous = pr
       ? null
@@ -284,11 +369,12 @@ export function github(
           await api("/git/refs/heads/" + head, { sha: revision, force: false }, "PATCH"),
         );
         if (pushed.object.sha !== revision) throw new Error("Branch changed");
+        if (meta) await api("/pulls/" + pr.number, { title, body }, "PATCH");
         return { number: pr.number, head: revision };
       }
       await api("/git/refs", { ref: "refs/heads/" + head, sha: revision });
     }
-    const created = pull.parse(await api("/pulls", { base: "main", head, title }));
+    const created = pull.parse(await api("/pulls", { base: "main", head, title, body }));
     if (created.head.ref !== head || created.head.sha !== revision)
       throw new Error("Unexpected pull request");
     return { number: created.number, head: revision };
@@ -315,10 +401,15 @@ export function github(
     },
     read,
     review,
+    async disposition(id: string, number: number, expected: string) {
+      const pr = await scopedPull(id, number, expected);
+      if (pr.state === "open") return "open" as const;
+      return pr.merged ? ("approve" as const) : ("reject" as const);
+    },
     propose,
     async diff(from: string, to: string) {
       const data = await api("/compare/" + sha.parse(from) + "..." + sha.parse(to));
-      return formatDiff(comparison.parse(data), from, to);
+      return formatDiff(comparison.parse(data), from, to, permits);
     },
     async deploymentUrl(expected: string, environment: "preview" | "production") {
       return (await deployment(expected, environment)).url;

@@ -5,7 +5,7 @@ import test from "node:test";
 import { board, type Card } from "../src/board.ts";
 import { journal, type Entry } from "../src/journal.ts";
 import { usage } from "../src/meter.ts";
-import { receive, type Job } from "../src/poppy.ts";
+import { receive, type Job } from "../src/project.ts";
 
 const origin = "https://mail.example.org";
 const url = origin + "/tasks/poppy";
@@ -35,7 +35,7 @@ function fixture() {
     ORIGIN: origin,
     INBOX: "poppy@example.org",
     REPOSITORY: "owner/repo",
-    SENDERS: "one@example.org,two@example.org",
+    senders: ["one@example.org", "two@example.org"],
     JOBS: {
       send: async (message: Job) => {
         jobs.push(message);
@@ -86,7 +86,7 @@ test("a new thread gets one receipt and a private, sender-scoped board", async (
   const reply = await tasks.mail(job.sender, "<b>test</b> https://example.org/?id=123");
   for (const mail of [mails[0], reply]) {
     assert.ok(mail?.html?.includes('poppy · <a href="' + url + "#"));
-    assert.ok(mail?.text?.includes("poppy · Twoje zadania: " + url + "#"));
+    assert.ok(mail?.text?.includes("poppy · tablica zadań: " + url + "#"));
   }
   assert.ok(reply.html.includes('&lt;b&gt;test&lt;/b&gt; <a href="https://example.org/?id=123">'));
   assert.ok(!reply.html.includes(key));
@@ -115,7 +115,7 @@ test("a new thread gets one receipt and a private, sender-scoped board", async (
   assert.match(html, /4 s pracy/);
   assert.match(html, /0.0010/);
   assert.doesNotMatch(html, /Another sender|private body/);
-  env.SENDERS = "two@example.org";
+  env.senders = ["two@example.org"];
   assert.doesNotMatch(await (await tasks.page(req)).text(), /PR #17/);
 });
 test("queue failure permits retries and receipt failure does not duplicate work", async () => {
@@ -191,7 +191,7 @@ test("reply all threads guests into receipts and responses without private crede
       sender,
       env.INBOX,
       env.INBOX,
-      env.SENDERS.split(","),
+      env.senders,
     );
   }
   const group = await parse(job.sender, "new", [
@@ -225,7 +225,7 @@ test("reply all threads guests into receipts and responses without private crede
   assert.ok(follow);
   await tasks.accept(follow);
   assert.equal(jobs.at(-1)?.token, undefined);
-  assert.ok(jobs.at(-1)?.context?.includes("Gotowe"));
+  assert.ok(jobs.at(-1)?.context?.includes("gotowe"));
   await tasks.send(follow, "Re: produkt", "Aktualizacja");
   assert.deepEqual(mails.at(-1)?.cc, [job.sender]);
   assert.equal(
@@ -266,7 +266,7 @@ test("thread history requires prior participation and grants no review authority
   await tasks.accept(reply);
   assert.ok(jobs.at(-1)?.context?.includes(job.text));
   assert.equal(jobs.at(-1)?.token, undefined);
-  env.SENDERS += ",three@example.org";
+  env.senders.push("three@example.org");
   await tasks.accept({ ...reply, id: "c".repeat(64), sender: "three@example.org" });
   assert.equal(jobs.at(-1)?.context, undefined);
 });

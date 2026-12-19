@@ -1,26 +1,37 @@
 import { build } from "esbuild";
 import { Miniflare, Response, type Request } from "miniflare";
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
 import test from "node:test";
 import { z } from "zod";
 
-import type { Change } from "../src/poppy.ts";
+import type { Change } from "../src/project.ts";
+
+import { digest } from "../src/auth.ts";
 
 const sender = "editor@example.org";
-const inbox = "poppy@example.org";
+const key = generateKeyPairSync("rsa", { modulusLength: 2048 })
+  .privateKey.export({ format: "pem", type: "pkcs1" })
+  .toString();
 const root = "https://mail.example.org";
 const repository = "owner/website";
 const base = "a".repeat(40);
 const tree = "b".repeat(40);
 const path = "src/pages/index.astro";
+const metadata = {
+  branch: "share-product-links",
+  title: "Share product links from the product page",
+  description: "Use the native share sheet with a clipboard fallback.",
+  testPlan: "Open UNO and share its canonical URL.",
+};
 const summary = "Dodałam przycisk udostępniania.";
 
 const head = "c".repeat(40);
 const before = "Produkt";
 const after = "Produkt <button>Udostępnij</button>";
 
-function github(events: string[]) {
+function github(events: string[], agent: string) {
   let branch = "";
   const pull = () => ({
     number: 22,
@@ -31,6 +42,15 @@ function github(events: string[]) {
   return async (request: Request) => {
     const url = new URL(request.url);
     const route = url.pathname.slice(("/repos/" + repository).length);
+    if (route === "/deployments") return Response.json([]);
+    if (route === "") return Response.json({ homepage: "https://site.example.org" });
+    if (route === "/installation")
+      return Response.json({
+        id: 42,
+        account: { login: "owner" },
+        repository_selection: "selected",
+        suspended_at: null,
+      });
     if (route === "/commits/main")
       return Response.json({ sha: base, commit: { tree: { sha: tree } } });
     if (route === "/git/trees/" + tree)
@@ -55,9 +75,21 @@ function github(events: string[]) {
     if (route === "/git/refs") return Response.json({});
     if (route === "/pulls" && request.method === "GET") return Response.json([]);
     if (route === "/pulls" && request.method === "POST") {
-      branch = z.object({ head: z.string() }).parse(await request.json()).head;
+      const data = z
+        .object({ head: z.string(), title: z.string(), body: z.string() })
+        .parse(await request.json());
+      branch = data.head;
+      assert.equal(branch, agent + "/share-product-links");
+      assert.equal(data.title, metadata.title);
+      assert.ok(data.body.includes(metadata.testPlan));
       events.push("pull request");
       return Response.json(pull());
+    }
+    if (route === "/pulls/22/merge") {
+      assert.equal(request.method, "PUT");
+      assert.deepEqual(await request.json(), { sha: head, merge_method: "squash" });
+      events.push("merge");
+      return Response.json({ merged: true });
     }
     if (route === "/pulls/22") return Response.json(pull());
     if (route === "/commits/" + head + "/status")
@@ -97,11 +129,28 @@ const envelope = z.looseObject({
 const text = (value: string) => ({ type: "text", value }) as const;
 function stream(
   answer:
-    | { message: string; changes: Change[] }
+    | { questions: string[] }
+    | { path: string }
+    | { permission: "approve" }
+    | { intent: "approve"; request: string; conditions: string[] }
+    | { message: string; changes: Change[]; pullRequest?: typeof metadata }
     | { pass: boolean; impact: "routine"; feedback: string },
 ) {
+  const tool = "questions" in answer ? "ask_user" : "path" in answer ? "read_file" : null;
+  const delta = tool
+    ? {
+        tool_calls: [
+          {
+            index: 0,
+            id: "call_1",
+            type: "function",
+            function: { name: tool, arguments: JSON.stringify(answer) },
+          },
+        ],
+      }
+    : { content: JSON.stringify(answer) };
   const chunk = {
-    choices: [{ index: 0, delta: { content: JSON.stringify(answer) }, finish_reason: "stop" }],
+    choices: [{ index: 0, delta, finish_reason: tool ? "tool_calls" : "stop" }],
     usage: { prompt_tokens: 100, completion_tokens: 10, prompt_cache_hit_tokens: 80 },
   };
   return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", {
@@ -109,7 +158,7 @@ function stream(
   });
 }
 
-async function runtime(handler: (request: Request) => Promise<Response>) {
+async function runtime(handler: (request: Request) => Promise<Response>, seed = true) {
   const buildResult = await build({
     entryPoints: ["test/mail-worker.ts"],
     bundle: true,
@@ -137,19 +186,27 @@ async function runtime(handler: (request: Request) => Promise<Response>) {
           },
           env: {
             LIVE: text("yes"),
+            SEED: text(seed ? "yes" : "no"),
+            GITHUB: { type: "worker", worker: "mail", exportName: "GitHub" },
+            Directory: { type: "durable-object", worker: "mail", exportName: "Directory" },
+            GITHUB_APP_ID: text("1234"),
+            GITHUB_APP_PRIVATE_KEY: text(key),
             BILLING: text("deepseek"),
             MODEL: text("deepseek-flash"),
             DEEPSEEK_API_KEY: text("fake-key"),
-            INBOX: text(inbox),
-            SENDERS: text(sender),
-            ADMIN_EMAIL: text(sender),
+            ADMIN_EMAIL: text("admin@example.org"),
             ORIGIN: text(root),
-            REPOSITORY: text(repository),
+
             WEB: text("test"),
-            Poppy: { type: "durable-object", worker: "mail", exportName: "Poppy" },
+            DevServer: { type: "durable-object", worker: "mail", exportName: "DevServer" },
+            Inboxes: { type: "durable-object", worker: "mail", exportName: "Poppy" },
             JOBS: { type: "queue", name: "jobs" },
           },
-          exports: { Poppy: { type: "durable-object", storage: "sqlite" } },
+          exports: {
+            DevServer: { type: "durable-object", storage: "sqlite" },
+            Directory: { type: "durable-object", storage: "sqlite" },
+            Poppy: { type: "durable-object", storage: "sqlite" },
+          },
           triggers: [
             {
               type: "queue",
@@ -172,104 +229,295 @@ async function runtime(handler: (request: Request) => Promise<Response>) {
   });
 }
 
-test("each email gets a receipt before DeepSeek starts and a reply with the result", async (t) => {
-  const outbox: z.infer<typeof envelope>[] = [];
-  const events: string[] = [];
-  const git = github(events);
-  const gate = new EventTarget();
-  const inputs: string[] = [];
-  const errors: unknown[] = [];
-  let sends = 0;
+for (const [agent, policy] of [
+  ["poppy", "review"],
+  ["mussel", "pull-request"],
+  ["new-inbox", "review"],
+] as const)
+  test(
+    agent + " sends a receipt before DeepSeek starts, asks for context and returns one proposal",
+    async (t) => {
+      const inbox = agent + "@mail.example.org";
+      const outbox: z.infer<typeof envelope>[] = [];
+      const events: string[] = [];
+      const git = github(events, agent);
+      const gate = new EventTarget();
+      const inputs: string[] = [];
+      const errors: unknown[] = [];
+      let sends = 0;
 
-  async function outbound(request: Request) {
-    try {
-      if (request.url === root + "/send") {
-        const mail = envelope.parse(await request.json());
-        sends++;
-        if (sends === 1) return new Response(null, { status: 503 });
-        if (sends === 2) await once(gate, "accept");
-        events.push(mail.text.startsWith("Mam Twoją") ? "receipt" : "reply");
-        outbox.push(mail);
-        return Response.json({ messageId: "out-" + outbox.length + "@example.org" });
+      async function outbound(request: Request) {
+        try {
+          if (request.url === "https://api.github.com/app/installations/42/access_tokens") {
+            assert.deepEqual(
+              z.object({ repositories: z.array(z.string()) }).parse(await request.json())
+                .repositories,
+              ["website"],
+            );
+            return Response.json({
+              token: "fake-token",
+              expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+            });
+          }
+          if (request.url === root + "/send") {
+            const mail = envelope.parse(await request.json());
+            sends++;
+            if (sends === 1) return new Response(null, { status: 503 });
+            if (sends === 2) await once(gate, "accept");
+            events.push(mail.text.startsWith("mam twoją") ? "receipt" : "reply");
+            outbox.push(mail);
+            return Response.json({ messageId: "out-" + outbox.length + "@example.org" });
+          }
+          if (request.url === "https://api.deepseek.com/chat/completions") {
+            inputs.push(await request.text());
+            events.push("deepseek");
+            if (inputs.length === 1)
+              return stream({ questions: ["Który produkt?", "Jaki podpis?"] });
+            if (inputs.length === 2) return stream({ path });
+            if (inputs.length === 3)
+              return stream({
+                message: summary,
+                pullRequest: metadata,
+                changes: [{ path, before, after }],
+              });
+            if (inputs.length === 6)
+              return stream({ intent: "approve", conditions: [], request: "" });
+            if (inputs.length === 7) return stream({ permission: "approve" });
+            if (inputs.length === 4) return stream({ pass: true, impact: "routine", feedback: "" });
+            return stream({ message: "Na stronie produktu.", changes: [] });
+          }
+          if (request.url.startsWith("https://api.github.com/repos/" + repository + "/"))
+            return await git(request);
+          throw new Error("Unexpected request " + request.url);
+        } catch (error) {
+          errors.push(error);
+          return new Response(null, { status: 400 });
+        }
       }
-      if (request.url === "https://api.deepseek.com/chat/completions") {
-        inputs.push(await request.text());
-        events.push("deepseek");
-        if (inputs.length === 1)
-          return stream({ message: summary, changes: [{ path, before, after }] });
-        if (inputs.length === 2) return stream({ pass: true, impact: "routine", feedback: "" });
-        return stream({ message: "Na stronie produktu.", changes: [] });
+      const mf = await runtime(outbound);
+      t.after(async () => {
+        gate.dispatchEvent(new Event("accept"));
+        await mf.dispose();
+      });
+      const form = new URLSearchParams({
+        name: agent,
+        repository,
+        senders: sender,
+        policy,
+        instructions: "Pisz krótko.",
+        ...(agent === "new-inbox" ? {} : { sandbox: "on" }),
+        active: "on",
+        revision: "0",
+      }).toString();
+      const post = async (cookie: string) =>
+        mf.dispatchFetch(root + "/admin", {
+          method: "POST",
+          redirect: "manual",
+          headers: { origin: root, "Content-Type": "application/x-www-form-urlencoded", cookie },
+          body: form,
+        });
+      assert.equal((await post("")).status, 403);
+      const added = await post("__Host-adiunkt=" + "a".repeat(48));
+      assert.equal(added.status, 303, (await added.text()).slice(-180));
+      const cookie = "__Host-adiunkt=" + "a".repeat(48);
+      const admin = root + "/admin?edit=" + agent;
+      const page = await mf.dispatchFetch(admin, { headers: { cookie } });
+      assert.equal(page.status, 200);
+      assert.ok((await page.text()).includes("Instalacja GitHub #42"));
+      const invitation = await mf.dispatchFetch(admin, {
+        method: "POST",
+        headers: { origin: root, cookie, "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ invite: sender }).toString(),
+      });
+      assert.equal(invitation.status, 200);
+      assert.match(await invitation.text(), /enroll#[a-f0-9]{48}/);
+      async function send(id: string, body: string, headers: string[] = [], recipient = inbox) {
+        const raw = [
+          "From: " + sender,
+          "To: " + recipient,
+          "Message-ID: <" + id + "@example.org>",
+          "Authentication-Results: mx.cloudflare.net; dkim=pass; dmarc=pass",
+          "Subject: sharing",
+          ...headers,
+          "",
+          body,
+        ].join("\r\n");
+        const response = await mf.dispatchFetch(
+          root +
+            "/cdn-cgi/local/email?" +
+            new URLSearchParams({ from: sender, to: recipient }).toString(),
+          { method: "POST", body: raw },
+        );
+        assert.equal(response.status, 200, await response.text());
       }
-      if (request.url.startsWith("https://api.github.com/repos/" + repository + "/"))
-        return await git(request);
-      throw new Error("Unexpected request " + request.url);
-    } catch (error) {
-      errors.push(error);
-      return new Response(null, { status: 400 });
-    }
+      const wait = async (condition: () => boolean) => {
+        await t.waitFor(
+          () => {
+            assert.deepEqual(errors, []);
+            assert.ok(condition(), JSON.stringify(events));
+          },
+          { timeout: 5000 },
+        );
+      };
+      await send("sharing", "Dodaj udostępnianie.");
+      await wait(() => sends === 2);
+      assert.equal(events.length, 0);
+      gate.dispatchEvent(new Event("accept"));
+      await wait(() => outbox.length === 2);
+      assert.deepEqual(events, ["receipt", "deepseek", "reply"]);
+      assert.match(inputs[0] ?? "", /ask_user/);
+      assert.match(outbox[0]?.text ?? "", /mam twoją wiadomość/);
+      assert.ok(outbox[0]?.text.includes(agent + " · tablica zadań"));
+      assert.match(outbox[1]?.text ?? "", /1. który produkt\?\n2. jaki podpis\?/);
+      assert.equal(outbox[1]?.replyTo, undefined);
+      await send("answer", "UNO, Udostępnij", ["In-Reply-To: <out-2@example.org>"]);
+      await wait(() => outbox.length === 4);
+      assert.deepEqual(events.slice(3), [
+        "receipt",
+        "deepseek",
+        "deepseek",
+        "pull request",
+        "deepseek",
+        "reply",
+      ]);
+      assert.match(inputs[1] ?? "", /Dodaj udostępnianie/);
+      assert.match(inputs[1] ?? "", /który produkt/);
+      assert.match(inputs[1] ?? "", /UNO, Udostępnij/);
+      assert.match(inputs[2] ?? "", /Produkt/);
+      assert.match(inputs[3] ?? "", /Udostępnij/);
+      assert.match(inputs[0] ?? "", /Pisz krótko/);
+      assert.doesNotMatch(inputs[3] ?? "", /Pisz krótko/);
+      assert.ok(outbox[3]?.text.includes(summary.toLowerCase()));
+      const id = await digest(sender + " <sharing@example.org>");
+      if (policy === "review") {
+        assert.ok(outbox[3]?.text.includes(root + "/?id=" + id + "&inbox=" + agent));
+        assert.ok(outbox[3]?.replyTo?.startsWith(agent + "+"));
+      } else {
+        assert.ok(outbox[3]?.text.includes("https://github.com/" + repository + "/pull/22"));
+        assert.equal(outbox[3]?.replyTo, undefined);
+      }
+      for (const [i, mail] of outbox.entries()) {
+        assert.equal(mail.to, sender);
+        assert.equal(mail.subject, "re: sharing");
+        assert.equal(
+          mail.headers["In-Reply-To"],
+          i < 2 ? "<sharing@example.org>" : "<answer@example.org>",
+        );
+      }
+      await send("sharing", "Dodaj udostępnianie.");
+      await send("second-copy", "Dodaj udostępnianie.");
+      await wait(() => outbox.length === 6);
+      assert.deepEqual(events.slice(9), ["receipt", "reply"]);
+      assert.equal(inputs.length, 4);
+      assert.equal(events.filter((x) => x === "pull request").length, 1);
+      await send("question", "Gdzie jest przycisk?", [
+        "In-Reply-To: <sharing@example.org>",
+        "Cc: guest@example.org",
+      ]);
+      await wait(() => outbox.length === 8);
+      assert.deepEqual(events.slice(11), ["receipt", "deepseek", "reply"]);
+      assert.match(inputs[4] ?? "", /Gdzie jest przycisk/);
+      assert.match(outbox[7]?.text ?? "", /na stronie produktu/);
+      for (const mail of outbox.slice(6)) {
+        assert.equal(mail.to, sender);
+        assert.equal(mail.subject, "re: sharing");
+        assert.deepEqual(mail.cc, ["guest@example.org"]);
+        assert.equal(mail.headers["In-Reply-To"], "<question@example.org>");
+        assert.doesNotMatch(JSON.stringify(mail), /tasks\//);
+      }
+      if (policy === "review") {
+        const recipient = outbox[3]?.replyTo;
+        assert.ok(recipient);
+        await send("approval", "Zatwierdzam.", [], recipient);
+        await wait(() => outbox.length === 10);
+        assert.deepEqual(events.slice(-5), ["receipt", "deepseek", "deepseek", "merge", "reply"]);
+        assert.match(outbox[9]?.text ?? "", /zmiany zatwierdzone/);
+        assert.doesNotMatch(inputs[6] ?? "", /Pisz krótko/);
+      } else assert.ok(!events.includes("merge"));
+      const editor = "__Host-adiunkt=" + "b".repeat(48);
+      const preferences = root + "/settings?edit=" + agent;
+      const read = async (url: string, session = editor) =>
+        mf.dispatchFetch(url, { headers: { cookie: session } });
+      const update = async (url: string, body: string, session = editor) =>
+        mf.dispatchFetch(url, {
+          method: "POST",
+          redirect: "manual",
+          headers: {
+            origin: root,
+            "Content-Type": "application/x-www-form-urlencoded",
+            cookie: session,
+          },
+          body,
+        });
+      const single = await read(preferences);
+      assert.equal(single.status, 200);
+      const html = await single.text();
+      assert.ok(html.includes("Pisz krótko."));
+      assert.doesNotMatch(html, /<select|name="senders"|name="active"|name="policy"|name="invite"/);
+      assert.equal((await read(admin)).status, 403);
+      assert.equal(
+        (await update(preferences, "instructions=test&revision=1&policy=review")).status,
+        403,
+      );
+      assert.equal((await update(preferences, "instructions=test&revision=1")).status, 303);
+      assert.equal((await update(preferences, "instructions=test&revision=1")).status, 400);
+      assert.equal((await read(root + "/sessions/" + agent)).status, 403);
+      if (agent === "new-inbox") {
+        const extra = new URLSearchParams(form);
+        extra.set("name", "private");
+        extra.set("senders", "other@example.org");
+        assert.equal((await update(root + "/admin", extra.toString(), cookie)).status, 303);
+        assert.equal((await read(root + "/settings?edit=private")).status, 403);
+        assert.equal(
+          (await update(root + "/settings?edit=private", "instructions=test&revision=1")).status,
+          403,
+        );
+        assert.doesNotMatch(await (await read(preferences)).text(), /private/);
+        extra.set("name", "second");
+        extra.set("senders", sender);
+        assert.equal((await update(root + "/admin", extra.toString(), cookie)).status, 303);
+        const selector = await (await read(preferences)).text();
+        assert.match(selector, /<select aria-label="Agent"/);
+        assert.match(selector, /value="second"/);
+        assert.doesNotMatch(selector, /private/);
+        const visible = await (await read(root + "/tasks/" + agent)).text();
+        assert.match(visible, /id="switch-agent"/);
+        assert.match(visible, /value="second"/);
+        assert.doesNotMatch(visible, /value="private"/);
+      }
+      const paused = new URLSearchParams(form);
+      paused.delete("active");
+      paused.set("revision", "2");
+      const save = await mf.dispatchFetch(admin, {
+        method: "POST",
+        redirect: "manual",
+        headers: { origin: root, cookie, "Content-Type": "application/x-www-form-urlencoded" },
+        body: paused.toString(),
+      });
+      assert.equal(save.status, 303);
+      const board = await mf.dispatchFetch(root + "/tasks/" + agent, { headers: { cookie } });
+      assert.equal(board.status, 403);
+    },
+  );
+
+test("first passkey setup emails only the configured owner and throttles repeat requests", async (t) => {
+  const recipients: string[] = [];
+  const mf = await runtime(async (request) => {
+    assert.equal(request.url, root + "/send");
+    const mail = z.object({ to: z.string(), text: z.string() }).parse(await request.json());
+    assert.match(mail.text, /enroll#[a-f0-9]{48}/);
+    recipients.push(mail.to);
+    return Response.json({ messageId: "setup@example.org" });
+  }, false);
+  t.after(async () => mf.dispose());
+  for (let i = 0; i < 2; i++) {
+    const result = await mf.dispatchFetch(root + "/admin", {
+      method: "POST",
+      headers: { origin: root, "Content-Type": "application/x-www-form-urlencoded" },
+      body: "setup=start&email=guest@example.org",
+    });
+    assert.equal(result.status, 200);
+    assert.doesNotMatch(await result.text(), /enroll#|admin@example.org/);
   }
-  const mf = await runtime(outbound);
-  t.after(async () => {
-    gate.dispatchEvent(new Event("accept"));
-    await mf.dispose();
-  });
-  async function send(id: string, body: string, headers: string[] = []) {
-    const raw = [
-      "From: " + sender,
-      "To: " + inbox,
-      "Message-ID: <" + id + "@example.org>",
-      "Authentication-Results: mx.cloudflare.net; dkim=pass; dmarc=pass",
-      "Subject: sharing",
-      ...headers,
-      "",
-      body,
-    ].join("\r\n");
-    const response = await mf.dispatchFetch(
-      root + "/cdn-cgi/local/email?" + new URLSearchParams({ from: sender, to: inbox }).toString(),
-      { method: "POST", body: raw },
-    );
-    assert.equal(response.status, 200, await response.text());
-  }
-  const wait = async (condition: () => boolean) => {
-    await t.waitFor(
-      () => {
-        assert.deepEqual(errors, []);
-        assert.ok(condition(), JSON.stringify(events));
-      },
-      { timeout: 5000 },
-    );
-  };
-  await send("sharing", "Dodaj udostępnianie.");
-  await wait(() => sends === 2);
-  assert.deepEqual(events, []);
-  gate.dispatchEvent(new Event("accept"));
-  await wait(() => outbox.length === 2);
-  assert.deepEqual(events, ["receipt", "deepseek", "pull request", "deepseek", "reply"]);
-  assert.match(inputs[0] ?? "", /Dodaj udostępnianie/);
-  assert.match(inputs[1] ?? "", /Udostępnij/);
-  assert.match(outbox[0]?.text ?? "", /Mam Twoją wiadomość/);
-  assert.ok(outbox[1]?.text.includes(summary));
-  assert.match(outbox[1]?.text ?? "", /https:\/\/mail.example.org\/\?id=[a-f0-9]{64}/);
-  assert.match(outbox[1]?.replyTo ?? "", /^poppy\+[a-f0-9]{48}@example.org$/);
-  for (const mail of outbox) {
-    assert.equal(mail.to, sender);
-    assert.equal(mail.subject, "Re: sharing");
-    assert.equal(mail.headers["In-Reply-To"], "<sharing@example.org>");
-  }
-  await send("sharing", "Dodaj udostępnianie.");
-  await send("question", "Gdzie jest przycisk?", [
-    "In-Reply-To: <sharing@example.org>",
-    "Cc: guest@example.org",
-  ]);
-  await wait(() => outbox.length === 4);
-  assert.deepEqual(events.slice(5), ["receipt", "deepseek", "reply"]);
-  assert.match(inputs[2] ?? "", /Gdzie jest przycisk/);
-  assert.match(outbox[3]?.text ?? "", /Na stronie produktu/);
-  for (const mail of outbox.slice(2)) {
-    assert.equal(mail.to, sender);
-    assert.equal(mail.subject, "Re: sharing");
-    assert.deepEqual(mail.cc, ["guest@example.org"]);
-    assert.equal(mail.headers["In-Reply-To"], "<question@example.org>");
-    assert.doesNotMatch(JSON.stringify(mail), /tasks\//);
-  }
+  assert.deepEqual(recipients, ["admin@example.org"]);
 });

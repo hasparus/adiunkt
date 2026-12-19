@@ -154,3 +154,11 @@ test("secondary grants request exactly one repository and reject targets outside
   assert.equal(requests.length, 2);
   assert.equal(requests[0], "https://api.github.com/repos/hasparus/second/installation");
 });
+
+test("a replacement installation cannot inherit an inbox grant", async (t) => {
+  const mock = t.mock.method(globalThis, "fetch", () =>
+    Response.json({ ...installation, id: 100 }),
+  );
+  await assert.rejects(issue(credentials, iramako, 42), /Installation changed/);
+  assert.equal(mock.mock.callCount(), 1);
+});

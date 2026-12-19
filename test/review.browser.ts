@@ -304,3 +304,42 @@ test("the private link exchanges its fragment before loading the board", async (
   await page.clock.fastForward(30_100);
   await refresh;
 });
+
+test("the agent picker appears only for multiple inboxes and opens the selected board", async (t) => {
+  const browser = await chromium.launch(
+    executablePath ? { executablePath } : { channel: "chrome" },
+  );
+  t.after(async () => browser.close());
+  const page = await browser.newPage(devices["iPhone 13"]);
+  const names = ["ivy", "orchid", "rose", "iris", "poppy"];
+  await page.route("https://example.org/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/gallery.js")
+      return route.fulfill({ contentType: "text/javascript", body: gallery });
+    const current = url.pathname.slice(7);
+    const response = await boardPage(
+      current,
+      [],
+      "example/site",
+      "🌺",
+      true,
+      null,
+      true,
+      current === "single" ? ["single"] : names,
+    );
+    return route.fulfill({
+      headers: Object.fromEntries(response.headers),
+      body: await response.text(),
+    });
+  });
+  await page.goto("https://example.org/tasks/single");
+  const picker = page.getByRole("combobox", { name: "Agent" });
+  assert.equal(await picker.count(), 0);
+  assert.match(await page.locator("header").innerText(), /single/);
+  await page.goto("https://example.org/tasks/ivy");
+  assert.equal(await picker.locator("option").count(), 5);
+  await picker.selectOption("rose");
+  await page.waitForURL("https://example.org/tasks/rose", { timeout: 3000 });
+  assert.equal(await picker.inputValue(), "rose");
+  assert.ok(await page.evaluate("document.documentElement.scrollWidth<=innerWidth"));
+});

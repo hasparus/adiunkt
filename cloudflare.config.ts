@@ -17,18 +17,19 @@ const broker = "adiunkt-github";
 
 export default defineConfig(({ mode }) => {
   if (mode === "github")
-    return { worker: { ...common, name: broker, entrypoint: "src/github-service.ts" } };
-  if (mode !== undefined && mode !== "poppy" && mode !== "muminek" && mode !== "mussel")
-    throw new Error("Unknown Worker mode");
-  const poppy = !mode || mode === "poppy";
-  const name = poppy ? "adiunkt" : "adiunkt-" + mode;
+    return {
+      worker: {
+        ...common,
+        name: broker,
+        entrypoint: "src/github-service.ts",
+        env: { Directory: bindings.durableObject({ worker: broker, exportName: "Directory" }) },
+        exports: { Directory: exports.durableObject({ storage: "sqlite" }) },
+      },
+    };
+  if (mode !== undefined) throw new Error("Unknown Worker mode");
+  const name = "adiunkt";
   const jobs = name + "-jobs";
   const live = process.env.ADIUNKT_LIVE === "yes";
-  const githubExport = poppy
-    ? "PoppyGitHub"
-    : mode === "muminek"
-      ? "MuminekGitHub"
-      : "MusselGitHub";
   const billing = process.env.ADIUNKT_BILLING;
   if (billing && billing !== "openai" && billing !== "anthropic" && billing !== "deepseek")
     throw new Error("Unknown API provider");
@@ -48,7 +49,7 @@ export default defineConfig(({ mode }) => {
     LIVE: bindings.text(live ? "yes" : "no"),
     EMAIL: bindings.sendEmail({}),
     JOBS: bindings.queue({ name: jobs }),
-    GITHUB: bindings.worker({ worker: broker, exportName: githubExport }),
+    GITHUB: bindings.worker({ worker: broker, exportName: "GitHub" }),
   };
   const queue = {
     name: jobs,
@@ -56,26 +57,8 @@ export default defineConfig(({ mode }) => {
     maxBatchSize: 1,
     retryDelay: 30,
   };
-  if (mode === "muminek" || mode === "mussel")
-    return {
-      containers,
-      worker: {
-        ...common,
-        name,
-        entrypoint: "src/assistant.ts",
-        triggers: [triggers.queue({ ...queue, maxRetries: 5, maxConcurrency: 1 })],
-        env: {
-          ...env,
-          ORIGIN: bindings.text(process.env.ORIGIN || "https://adiunkt.palestra.sh"),
-          AGENT_NAME: bindings.text(mode),
-          Tasks: bindings.durableObject({ worker: name, exportName: "Task" }),
-          AI: bindings.worker({ worker: "adiunkt", exportName: "Drafting" }),
-        },
-        exports: { DevServer, Task: exports.durableObject({ storage: "sqlite" }) },
-      },
-    };
-  const { INBOX, ORIGIN, AGENT_NAME } = process.env;
-  if (live && (!INBOX || !ORIGIN)) throw new Error("Set INBOX and ORIGIN for Poppy");
+  const { ORIGIN, MIGRATE_INBOX, MIGRATE_REPOSITORY } = process.env;
+  if (live && !ORIGIN) throw new Error("Set ORIGIN");
   return {
     containers,
     worker: {
@@ -85,12 +68,12 @@ export default defineConfig(({ mode }) => {
       triggers: [triggers.queue({ ...queue, maxRetries: 18 })],
       env: {
         ...env,
-        ...(INBOX && { INBOX: bindings.text(INBOX) }),
         ...(ORIGIN && { ORIGIN: bindings.text(ORIGIN) }),
-        ...(AGENT_NAME && { AGENT_NAME: bindings.text(AGENT_NAME) }),
-        MUMINEK: bindings.worker({ worker: "adiunkt-muminek", exportName: "BoardService" }),
-        MUSSEL: bindings.worker({ worker: "adiunkt-mussel", exportName: "BoardService" }),
-        REPOSITORY: bindings.text("hasparus/iramako"),
+        ...(MIGRATE_INBOX &&
+          MIGRATE_REPOSITORY && {
+            MIGRATE_INBOX: bindings.text(MIGRATE_INBOX),
+            MIGRATE_REPOSITORY: bindings.text(MIGRATE_REPOSITORY),
+          }),
         BILLING: bindings.text(billing || "off"),
         MODEL: bindings.text(
           billing === "deepseek"
@@ -100,7 +83,7 @@ export default defineConfig(({ mode }) => {
               : "gpt-5.6-sol",
         ),
         SHOTS: bindings.r2({ name: "adiunkt-previews" }),
-        Poppy: bindings.durableObject({ worker: name, exportName: "Poppy" }),
+        Inboxes: bindings.durableObject({ worker: name, exportName: "Poppy" }),
         BROWSER: bindings.browser({}),
       },
       exports: { DevServer, Poppy: exports.durableObject({ storage: "sqlite" }) },

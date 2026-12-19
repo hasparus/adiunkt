@@ -129,6 +129,10 @@ if (location.pathname.startsWith("/tasks/") && location.hash) void exchange(loca
 else {
   const grid = document.querySelector(".grid");
   if (grid) mountBoard(grid);
+  const picker = document.querySelector<HTMLSelectElement>("#switch-agent");
+  picker?.addEventListener("change", () => {
+    location.assign("/tasks/" + encodeURIComponent(picker.value));
+  });
   const identity = document.getElementById("identity");
   if (identity) mountAvatar(identity);
 }

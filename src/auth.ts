@@ -13,7 +13,7 @@ const sha256 = async (s: string) =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
 export const digest = async (s: string) => hex(await sha256(s));
 const lifetime = 14 * 86_400;
-const cookie = "__Host-poppy";
+const cookie = "__Host-adiunkt";
 type Key = { email: string; credential: WebAuthnCredential; invite: string };
 const sessionSchema = z.object({ expires: z.number(), key: z.string() });
 const keyOwner = z.object({ email: z.email(), invite: z.string() });
@@ -49,12 +49,12 @@ async function forgetExpired(storage: DurableObjectStorage) {
   });
   if (entries.size > 0) await storage.delete([...entries.keys(), ...entries.values()]);
 }
-type Config = { ORIGIN: string; DEVICES: string; AGENT_NAME?: string };
+
 export const slots = z.record(z.string(), z.object({ email: z.email(), expires: z.number() }));
 const sessionKey = async (req: Request) => {
   const value = req.headers
     .get("Cookie")
-    ?.match(/(?:^|;\s*)__Host-poppy=([a-f0-9]{48})(?:;|$)/)?.[1];
+    ?.match(/(?:^|;\s*)__Host-adiunkt=([a-f0-9]{48})(?:;|$)/)?.[1];
   return value ? "session:" + (await digest(value)) : null;
 };
 const deny = () => new Response("Odmowa dostępu", { status: 403 });
@@ -87,18 +87,22 @@ export function sessions(
     return key.data.email;
   };
 }
-export function auth(storage: DurableObjectStorage, env: Config, allowed: string[]) {
-  const devices = slots.parse(JSON.parse(env.DEVICES || "{}"));
-  const rpID = new URL(env.ORIGIN).hostname;
+export function auth(
+  storage: DurableObjectStorage,
+  origin: string,
+  devices: z.infer<typeof slots>,
+  allowed: string[],
+) {
+  const rpID = new URL(origin).hostname;
   const options = {
-    expectedOrigin: env.ORIGIN,
+    expectedOrigin: origin,
     expectedRPID: rpID,
     requireUserVerification: true,
   };
   return {
     user: sessions(storage, devices, allowed),
     async handle(req: Request) {
-      if (req.method !== "POST" || req.headers.get("Origin") !== env.ORIGIN) return deny();
+      if (req.method !== "POST" || req.headers.get("Origin") !== origin) return deny();
       const path = new URL(req.url).pathname;
       if (path === "/logout") {
         const id = await sessionKey(req);
@@ -135,7 +139,7 @@ export function auth(storage: DurableObjectStorage, env: Config, allowed: string
         const publicKey = slot
           ? await generateRegistrationOptions({
               rpID,
-              rpName: (env.AGENT_NAME ?? "adiunkt") + " · Iramako",
+              rpName: "adiunkt",
               userName: slot.email,
               userID: await sha256(slot.email),
               authenticatorSelection: {
@@ -223,7 +227,7 @@ export function loginPage(enroll: boolean, agent = "adiunkt") {
   const name = agent.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   const nonce = random();
   return new Response(
-    `<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${name} · Iramako</title>
+    `<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${name}</title>
 <style>body{background:#fff;color:#242821;font:16px/1.5 system-ui;margin:0 auto;padding:26px 20px;max-width:520px}h1{font:inherit;font-weight:650;margin:12vh 0 0}p{color:#52574f;margin:8px 0 24px}button{background:#234635;color:white;border:0;border-radius:32px;padding:12px 24px;font:inherit;cursor:pointer}button:disabled{opacity:.7}</style>
 <main><strong>${name}</strong><h1>${enroll ? "Dodaj klucz dostępu" : "Zaloguj się"}</h1><p>Ta przeglądarka zapamięta logowanie na 14 dni.</p>
 <button>${enroll ? "Utwórz klucz dostępu" : "Użyj klucza dostępu"}</button><p role="status"></p></main>

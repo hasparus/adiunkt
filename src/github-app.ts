@@ -13,8 +13,7 @@ const access = z.object({ token: z.string().min(1), expires_at: z.iso.datetime()
 const encode = (value: z.core.util.JSONType) =>
   btoa(JSON.stringify(value)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 
-export async function issue(env: Credentials, repo: Repository) {
-  const repository = repo.owner + "/" + repo.name;
+function client(env: Credentials) {
   const now = Math.floor(Date.now() / 1000);
   const iss = z
     .string()
@@ -42,10 +41,21 @@ export async function issue(env: Credentials, repo: Repository) {
     if (!response.ok) throw new Error("GitHub App " + response.status);
     return response.json();
   }
+  return request;
+}
+export async function installationFor(env: Credentials, repo: Repository) {
+  const request = client(env);
+  const repository = repo.owner + "/" + repo.name;
   const { id, account } = installation.parse(
     await request("/repos/" + repository + "/installation"),
   );
   if (account.login !== repo.owner) throw new Error("Unexpected installation owner");
+  return id;
+}
+export async function issue(env: Credentials, repo: Repository, expected?: number) {
+  const id = await installationFor(env, repo);
+  if (expected !== undefined && id !== expected) throw new Error("Installation changed");
+  const request = client(env);
   const result = access.parse(
     await request("/app/installations/" + id + "/access_tokens", {
       repositories: [repo.name],

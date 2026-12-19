@@ -1,7 +1,7 @@
 import { addressParser } from "postal-mime";
 import { z } from "zod";
 
-import type { Job } from "./poppy.ts";
+import type { Job } from "./project.ts";
 
 const address = z.email().max(254);
 const idPattern = /<[^<>\s\p{C}]{1,250}>/gu;
@@ -50,7 +50,14 @@ export function destinations(job: Pick<Job, "sender" | "messageId" | "references
   return { ...recipients, headers };
 }
 
-type Turn = { members: string[]; context: string; expires: number; owner: string; token?: string };
+type Turn = {
+  task?: string;
+  members: string[];
+  context: string;
+  expires: number;
+  owner: string;
+  token?: string;
+};
 const key = (id: string) => "thread:" + id;
 export function threads(kv: SyncKvStorage) {
   function resolve(job: Job) {
@@ -60,8 +67,10 @@ export function threads(kv: SyncKvStorage) {
       if (!turn) continue;
       if (turn.expires <= Date.now() || !turn.members.includes(job.sender)) break;
       const ownerReply = turn.owner === job.sender && job.parent === id;
+      if (turn.task && !ownerReply) break;
       return {
         ...job,
+        ...(turn.task && { task: turn.task }),
         context: turn.context,
         ...(ownerReply && turn.token && { token: turn.token }),
       };
@@ -69,15 +78,22 @@ export function threads(kv: SyncKvStorage) {
     return job;
   }
 
-  function remember(job: Job, id: string | undefined, answer?: string, token?: string) {
-    if ((!job.cc?.length && !job.context) || !id) return;
+  function remember(
+    job: Job,
+    id: string | undefined,
+    answer?: string,
+    token?: string,
+    resume = false,
+  ) {
+    if ((!resume && !job.cc?.length && !job.context) || !id) return;
     const messageId = id.startsWith("<") ? id : "<" + id + ">";
     if (kv.get(key(messageId))) return;
     const context = [job.context, job.text && "Sender: " + job.text, answer && "Agent: " + answer]
       .filter(Boolean)
       .join("\n\n")
-      .slice(-5000);
+      .slice(resume ? -24000 : -5000);
     kv.put(key(messageId), {
+      ...(resume && { task: job.task ?? job.id }),
       owner: job.sender,
       members: [job.sender, ...(job.cc ?? [])],
       context,
