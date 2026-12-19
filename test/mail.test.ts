@@ -286,8 +286,8 @@ for (const [agent, policy] of [
             if (inputs.length === 4) return stream({ pass: true, impact: "routine", feedback: "" });
             return stream({ message: "Na stronie produktu.", changes: [] });
           }
-          if (request.url.startsWith("https://api.github.com/repos/" + repository + "/"))
-            return await git(request);
+          const repo = "https://api.github.com/repos/" + repository;
+          if (request.url === repo || request.url.startsWith(repo + "/")) return await git(request);
           throw new Error("Unexpected request " + request.url);
         } catch (error) {
           errors.push(error);
@@ -370,6 +370,17 @@ for (const [agent, policy] of [
       assert.ok(outbox[0]?.text.includes(agent + " · tablica zadań"));
       assert.match(outbox[1]?.text ?? "", /1. który produkt\?\n2. jaki podpis\?/);
       assert.equal(outbox[1]?.replyTo, undefined);
+      const editor = "__Host-adiunkt=" + "b".repeat(48);
+      const preferences = root + "/settings?edit=" + agent;
+      const read = async (url: string, session = editor) =>
+        mf.dispatchFetch(url, { headers: { cookie: session } });
+      await t.waitFor(async () => {
+        const board = await read(root + "/tasks/" + agent);
+        assert.equal(board.status, 200);
+        const content = await board.text();
+        assert.ok(content.includes('data-state="waiting"'));
+        assert.ok(content.includes('href="https://site.example.org/"'));
+      });
       await send("answer", "UNO, Udostępnij", ["In-Reply-To: <out-2@example.org>"]);
       await wait(() => outbox.length === 4);
       assert.deepEqual(events.slice(3), [
@@ -434,10 +445,6 @@ for (const [agent, policy] of [
         assert.match(outbox[9]?.text ?? "", /zmiany zatwierdzone/);
         assert.doesNotMatch(inputs[6] ?? "", /Pisz krótko/);
       } else assert.ok(!events.includes("merge"));
-      const editor = "__Host-adiunkt=" + "b".repeat(48);
-      const preferences = root + "/settings?edit=" + agent;
-      const read = async (url: string, session = editor) =>
-        mf.dispatchFetch(url, { headers: { cookie: session } });
       const update = async (url: string, body: string, session = editor) =>
         mf.dispatchFetch(url, {
           method: "POST",
