@@ -1,6 +1,6 @@
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 
-import { maxTokens, reserve, settle } from "./budget.ts";
+import { inferenceCost, maxTokens, reserve, settle } from "./budget.ts";
 import { meter } from "./meter.ts";
 
 type Ledger = {
@@ -52,7 +52,7 @@ export function budgetedFlash(ledger?: Ledger) {
           generated === 0
         )
           return;
-        const cost = (input + cacheWrite) * 300 + cacheRead * 6 + generated * 1200;
+        const cost = inferenceCost(input + cacheWrite, cacheRead, generated);
         if (trace) {
           trace.input += input + cacheWrite;
           trace.cached += cacheRead;

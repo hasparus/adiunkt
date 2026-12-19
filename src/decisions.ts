@@ -1,5 +1,5 @@
 import { z } from "zod";
-
+export type Decision = "approve" | "reject";
 const interpretation = z.strictObject({
   intent: z.enum(["approve", "reject", "revise", "conditional", "clarify", "question"]),
   conditions: z.array(z.string().trim().min(1)).max(30),
@@ -72,4 +72,13 @@ export function incoming(to: string, inbox: string) {
   if (token && replyAddress(inbox, token) === to.toLowerCase())
     return { kind: "reply", token } as const;
   return void 0;
+}
+export type Ticket = {
+  id: string;
+  head: string;
+  sender: string;
+  expires: number;
+};
+export function validTicket(ticket: Ticket | undefined, sender: string, head: string, now: number) {
+  return !!ticket && ticket.sender === sender && ticket.head === head && ticket.expires > now;
 }

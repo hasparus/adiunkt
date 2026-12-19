@@ -1,12 +1,4 @@
-export type Ticket = {
-  id: string;
-  head: string;
-  sender: string;
-  expires: number;
-};
-export function validTicket(ticket: Ticket | undefined, sender: string, head: string, now: number) {
-  return !!ticket && ticket.sender === sender && ticket.head === head && ticket.expires > now;
-}
+import type { Decision } from "./decisions.ts";
 
 export type Grant = { from: string; message: string; conditions: string; expires: number };
 
@@ -14,7 +6,6 @@ export function activeGrant(grant: Grant, head: string, now: number, interrupted
   return !interrupted && grant.from !== head && grant.expires > now;
 }
 
-export type Decision = "approve" | "reject";
 export type Stage = "publishing" | "testing" | "ready" | "blocked" | Decision;
 
 export function decisionEffect(stage: Stage, choice: Decision) {
@@ -37,4 +28,13 @@ export function resume(review: Assignment, expected: string, sender: string, adm
   if (review.head !== expected) return "ignore";
   if (review.escalation?.requester === sender) return "handoff";
   return canReview(review, sender, admin) ? "finish" : "ignore";
+}
+
+export function alreadyApplied(
+  pr: { state: "open" | "closed"; merged?: boolean | undefined },
+  effect: "publish" | "close",
+) {
+  if (pr.state === "open" && !pr.merged) return false;
+  if (pr.state === "closed" && pr.merged === (effect === "publish")) return true;
+  throw new Error("Conflicting pull request state");
 }

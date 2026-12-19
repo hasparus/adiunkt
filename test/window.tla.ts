@@ -20,5 +20,7 @@ export function start() {
     newest = today;
   }
 }
-export const rollingQuota = () =>
-  reserveSlot(log, 2, today * day) === null ? today - oldest < 32 : today - oldest >= 32;
+export const rollingQuota = () => {
+  const available = reserveSlot(log, 2, today * day) !== null;
+  return available === today - oldest >= 32;
+};

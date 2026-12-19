@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { applyChange, allowedPath, sourcePath, canPublish, type Change } from "./poppy.ts";
 import { selectedRepository } from "./repositories.ts";
+import { alreadyApplied } from "./review-policy.ts";
 
 const sha = z.string().regex(/^[0-9a-f]{40}$/);
 const ref = z.object({ sha });
@@ -341,14 +342,13 @@ export function github(
     },
     async close(id: string, number: number, expected: string) {
       const pr = await scopedPull(id, number, expected);
-      if (pr.state === "closed" && pr.merged === false) return;
-      if (pr.state !== "open" || pr.merged) throw new Error("Cannot close merged PR");
+      if (alreadyApplied(pr, "close")) return;
       const closed = await scopedPull(id, number, expected, true);
       if (closed.state !== "closed" || closed.merged !== false) throw new Error("PR not closed");
     },
     async publish(id: string, number: number, expected: string) {
       const pr = await scopedPull(id, number, expected);
-      if (pr.state === "closed" && pr.merged === true) return;
+      if (alreadyApplied(pr, "publish")) return;
       if (!(await checksFor(pull.parse(pr))).ready) throw new Error("Checks pending");
       z.object({ merged: z.literal(true) }).parse(
         await api("/pulls/" + number + "/merge", { sha: expected, merge_method: "squash" }, "PUT"),

@@ -1,21 +1,19 @@
-import { decisionEffect, resume, type Stage, type Decision } from "../src/review-policy.ts";
+import type { Decision } from "../src/decisions.ts";
+
+import { alreadyApplied, decisionEffect, resume, type Stage } from "../src/review-policy.ts";
 
 let head = "first";
 let stage: Stage = "testing";
 let escalated = false;
-let effects = 0;
-let published = false;
-let checked = false;
+let remote = "";
+let writes = 0;
 
 export function repair() {
   if (stage === "testing") head = "repair";
 }
 
 export function pass() {
-  if (stage === "testing") {
-    stage = "ready";
-    checked = true;
-  }
+  if (stage === "testing") stage = "ready";
 }
 
 export function exhaust() {
@@ -25,35 +23,64 @@ export function exhaust() {
 export function escalate() {
   if (stage === "testing") {
     stage = "ready";
-    checked = true;
     escalated = true;
   }
 }
 
-function decide(choice: Decision) {
-  const effect = decisionEffect(stage, choice);
-  if (effect === "publish" || effect === "close") {
-    effects += 1;
-    published = effect === "publish";
-    stage = choice;
-  }
-}
-
-export function approve() {
-  decide("approve");
-}
-export function reject() {
-  decide("reject");
-}
-
-function delivery(expected: string) {
+function delivery(expected: string, user: string) {
   const review = escalated
     ? { head, sender: "admin", escalation: { requester: "editor" } }
     : { head, sender: "editor" };
-  return resume(review, expected, "editor", "admin");
+  return resume(review, expected, user, "admin");
 }
 
-export const oneDecision = () => effects <= 1;
-export const checkedBeforePublishing = () => !published || checked;
-export const obsoleteJobIgnored = () => head === "first" || delivery("first") === "ignore";
-export const routesCurrentJob = () => delivery(head) === (escalated ? "handoff" : "finish");
+export function approve() {
+  if (stage === "ready" && decisionEffect(stage, "approve") === "publish") stage = "publishing";
+}
+
+function deliver(choice: Decision, save: boolean) {
+  if (delivery(head, escalated ? "admin" : "editor") !== "finish") return;
+  const effect = decisionEffect(stage, choice);
+  if (effect === "deny" || effect === "done") return;
+  const state = remote ? "closed" : "open";
+  if (!alreadyApplied({ state, merged: remote === "publish" }, effect)) {
+    remote = effect;
+    writes += 1;
+  }
+  if (save) stage = choice;
+}
+
+export function mergeThenCrash() {
+  if (stage === "publishing") deliver("approve", false);
+}
+export function retry() {
+  if (stage === "publishing" || stage === "approve") deliver("approve", true);
+}
+export function reject() {
+  if (!remote || remote === "close") deliver("reject", true);
+}
+
+export const oneWrite = () => writes <= 1;
+export const matchesDecision = () => {
+  if (stage === "approve") return remote === "publish";
+  if (stage === "reject") return remote === "close";
+  return remote === "" || (stage === "publishing" && remote === "publish");
+};
+export const canFinish = () => {
+  if (stage === "approve" || stage === "reject") {
+    const opposite = stage === "approve" ? "reject" : "approve";
+    return decisionEffect(stage, stage) === "done" && decisionEffect(stage, opposite) === "deny";
+  }
+  if (stage === "publishing")
+    return (
+      decisionEffect(stage, "approve") === "publish" && decisionEffect(stage, "reject") === "deny"
+    );
+  if (decisionEffect(stage, "reject") !== "close") return false;
+  return decisionEffect(stage, "approve") === (stage === "ready" ? "publish" : "deny");
+};
+export const obsoleteJobIgnored = () =>
+  head === "first" || delivery("first", "editor") === "ignore";
+export const assignedReviewerResumes = () =>
+  delivery(head, escalated ? "admin" : "editor") === "finish";
+export const editorHandsOff = () => !escalated || delivery(head, "editor") === "handoff";
+export const otherSendersIgnored = () => delivery(head, "other") === "ignore";

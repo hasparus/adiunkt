@@ -2,19 +2,16 @@ import type { Notice } from "./admin.ts";
 import type { github } from "./github.ts";
 
 import { random } from "./auth.ts";
-import { interpretReply, type Interpret } from "./decisions.ts";
-import { mediaFor } from "./media.ts";
-import { answer, type Job } from "./poppy.ts";
 import {
-  canReview,
-  resume,
-  decisionEffect,
-  type Decision,
-  activeGrant,
+  interpretReply,
+  type Interpret,
   validTicket,
   type Ticket,
-  type Grant,
-} from "./review-policy.ts";
+  type Decision,
+} from "./decisions.ts";
+import { mediaFor } from "./media.ts";
+import { answer, type Job } from "./poppy.ts";
+import { canReview, resume, decisionEffect, activeGrant, type Grant } from "./review-policy.ts";
 import { authorized, inspectReview, type Review } from "./verification.ts";
 
 type Pending = { id: string; head: string };

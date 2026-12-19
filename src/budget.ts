@@ -1,6 +1,11 @@
-export const monthlyNanoUsd = 5_000_000_000;
+const monthlyNanoUsd = 5_000_000_000;
 export const maxTokens = 16_384;
-export const reservation = 1_048_576 * 300 + maxTokens * 1200;
+
+export function inferenceCost(input: number, cached: number, output: number) {
+  return input * 300 + cached * 6 + output * 1200;
+}
+
+const reservation = inferenceCost(1_048_576, 0, maxTokens);
 
 export function reserve(current: number) {
   const total = current + reservation;

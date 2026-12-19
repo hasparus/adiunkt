@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { sessions, digest, random } from "../src/auth.ts";
-import { interpretReply, incoming, replyAddress } from "../src/decisions.ts";
+import { interpretReply, incoming, replyAddress, validTicket } from "../src/decisions.ts";
 import { receive } from "../src/poppy.ts";
-import { validTicket } from "../src/review-policy.ts";
 import { renderReview } from "../src/review.ts";
 import { captureUrl, passed, picture } from "../src/shots.ts";
 const sender = "irena@example.net",

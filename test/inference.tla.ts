@@ -1,5 +1,7 @@
-import { monthlyNanoUsd, reservation, reserve, settle } from "../src/budget.ts";
+import { inferenceCost, reserve, settle } from "../src/budget.ts";
 
+const monthlyNanoUsd = 5_000_000_000;
+const reservation = 1_048_576 * 300 + 16_384 * 1200;
 const initial = monthlyNanoUsd - reservation * 2;
 let ledger = initial;
 let billed = initial;
@@ -15,19 +17,19 @@ export function start() {
   }
 }
 
-function finish(cost: number) {
+function finish(cost: number, expected: number) {
   if (pending > 0) {
     ledger = settle(ledger, cost);
-    billed += cost;
+    billed += expected;
     pending -= 1;
   }
 }
 
 export function smallCall() {
-  finish(1206);
+  finish(inferenceCost(0, 1, 1), 1206);
 }
 export function fullCost() {
-  finish(reservation);
+  finish(inferenceCost(1_048_576, 0, 16_384), reservation);
 }
 
 export const acceptsAffordableCall = () =>
