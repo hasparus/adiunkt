@@ -1,5 +1,6 @@
 "use client";
 import type {
+  CollisionDetection,
   DragEndEvent,
   DropAnimation,
   UniqueIdentifier,
@@ -15,6 +16,8 @@ import {
   KeyboardSensor,
   MeasuringStrategy,
   PointerSensor,
+  pointerWithin,
+  rectIntersection,
   useSensor,
   useSensors,
   defaultDropAnimationSideEffects,
@@ -34,6 +37,9 @@ import { createPortal } from "react-dom";
 const measuringConfig = {
   droppable: { strategy: MeasuringStrategy.Always },
 };
+
+const dropTarget: CollisionDetection = (args) =>
+  args.pointerCoordinates ? pointerWithin(args) : rectIntersection(args);
 
 const pointerActivationConstraint = { distance: 10 };
 
@@ -99,6 +105,7 @@ export function Kanban<T extends { id: string }>({
     <KanbanContext value={activeId}>
       <DndContext
         sensors={sensors}
+        collisionDetection={dropTarget}
         measuring={measuringConfig}
         onDragStart={({ active }) => {
           setActiveId(active.id);

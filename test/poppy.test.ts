@@ -186,3 +186,20 @@ test("review form pins the reviewed commit and escapes email subjects", async ()
     assert.ok(!(await (await renderReview(other)).text()).includes('name="choice"'));
   }
 });
+
+test("hidden delivery, agent aliases and invalid recipients stay off the CC list", async () => {
+  const hidden = await parse("To: other@example.org\r\nBcc: " + inbox + "\r\n" + raw);
+  assert.ok(hidden);
+  assert.equal(hidden.cc, undefined);
+  const alias = "poppy+" + "d".repeat(48) + "@example.org";
+  const group = await receive(
+    "To: " + alias + ", " + inbox + ", other@example.org, broken\r\n" + raw,
+    sender,
+    alias,
+    inbox,
+    [sender],
+  );
+  assert.deepEqual(group?.cc, ["other@example.org"]);
+  const many = Array.from({ length: 50 }, (_, i) => "guest" + i + "@example.org");
+  assert.equal(await parse("To: " + inbox + ", " + many.join(",") + "\r\n" + raw), null);
+});

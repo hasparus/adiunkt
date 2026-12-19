@@ -5,6 +5,7 @@ import test from "node:test";
 import { board, type Card } from "../src/board.ts";
 import { journal, type Entry } from "../src/journal.ts";
 import { usage } from "../src/meter.ts";
+import { receive, type Job } from "../src/poppy.ts";
 
 const origin = "https://mail.example.org";
 const url = origin + "/tasks/poppy";
@@ -29,26 +30,29 @@ function fixture() {
   const mails: EmailMessageBuilder[] = [];
   const entries: Entry[] = [];
   const queue: string[] = [];
+  const jobs: Job[] = [];
   const env = {
     ORIGIN: origin,
     INBOX: "poppy@example.org",
     REPOSITORY: "owner/repo",
     SENDERS: "one@example.org,two@example.org",
     JOBS: {
-      send: async ({ id }: { id: string }) => {
-        queue.push(id);
+      send: async (message: Job) => {
+        jobs.push(message);
+        queue.push(message.id);
       },
     },
     EMAIL: {
       send: async (mail: EmailMessageBuilder) => {
         mails.push(mail);
+        return { messageId: "out-" + mails.length + "@example.org" };
       },
     },
   };
   const tasks = board("poppy", kv, env, (_, entry) => {
     entries.push(entry);
   });
-  return { tasks, mails, entries, queue, env, kv };
+  return { tasks, mails, entries, queue, jobs, env, kv };
 }
 function post(body: string, cookie = "", source = origin) {
   return new Request(url, {
@@ -72,8 +76,9 @@ test("a new thread gets one receipt and a private, sender-scoped board", async (
     id: other,
     subject: "Another sender",
     sender: "two@example.org",
-    threadReply: true,
   });
+  await tasks.acknowledge(job);
+  await tasks.acknowledge(job);
   assert.equal(mails.length, 1);
   assert.deepEqual(queue, [job.id, other]);
   const key = mails[0]?.text?.split("#")[1]?.slice(0, 48);
@@ -121,13 +126,19 @@ test("queue failure permits retries and receipt failure does not duplicate work"
   };
   await assert.rejects(tasks.accept(job));
   env.JOBS.send = send;
+  const mail = env.EMAIL.send;
   env.EMAIL.send = async () => {
     throw new Error("offline");
   };
   await tasks.accept(job);
   await tasks.accept(job);
   assert.deepEqual(queue, [job.id]);
+  await assert.rejects(tasks.acknowledge(job));
   assert.deepEqual(entries.at(-1), { kind: "receipt", sent: false });
+  env.EMAIL.send = mail;
+  await tasks.acknowledge(job);
+  await tasks.acknowledge(job);
+  assert.deepEqual(entries.at(-1), { kind: "receipt", sent: true, messageId: "out-1@example.org" });
 });
 test("session exports preserve ordering and isolate tasks without leaking access links", async () => {
   const db = new DatabaseSync(":memory:");
@@ -153,10 +164,109 @@ test("an agent has one Unicode emoji on its board and outgoing mail", async () =
   assert.throws(() => tasks.avatar("🌺🌺"));
   tasks.avatar("👩🏽‍💻");
   await tasks.accept(job);
+  await tasks.acknowledge(job);
   assert.deepEqual(mails[0]?.from, { name: "👩🏽‍💻 poppy", email: "poppy@example.org" });
   const page = await (await tasks.page(new Request(url))).text();
   assert.match(page, /👩🏽‍💻 poppy/);
   assert.doesNotMatch(page, /id="identity"/);
   const admin = await (await tasks.page(new Request(url), job.sender, true)).text();
   assert.match(admin, /id="identity"/);
+});
+
+test("reply all threads guests into receipts and responses without private credentials", async () => {
+  const { tasks, env, mails, jobs, kv } = fixture();
+  const token = "a".repeat(48);
+  const guest = "guest@example.org";
+  const peer = "two@example.org";
+  async function parse(sender: string, id: string, headers: string[]) {
+    return receive(
+      [
+        "From: " + sender,
+        "Authentication-Results: mx.cloudflare.net; dkim=pass; dmarc=pass",
+        "Message-ID: <" + id + "@example.org>",
+        ...headers,
+        "",
+        "Dodaj produkt",
+      ].join("\r\n"),
+      sender,
+      env.INBOX,
+      env.INBOX,
+      env.SENDERS.split(","),
+    );
+  }
+  const group = await parse(job.sender, "new", [
+    'To: "Someone, Else" <guest@example.org>, One <ONE@example.org>',
+    "Cc: Poppy <poppy@example.org>, Team: two@example.org, GUEST@example.org;",
+    "Bcc: hidden@example.org",
+    "Reply-To: unrelated@example.org",
+  ]);
+  assert.ok(group);
+  await tasks.accept(group);
+  await tasks.acknowledge(group);
+  await tasks.send(group, "Re: produkt", "Gotowe", [], token);
+  assert.equal(mails.length, 2);
+  for (const mail of mails) {
+    assert.equal(mail.to, job.sender);
+    assert.deepEqual(mail.cc, [guest, peer]);
+    assert.equal(mail.headers?.["In-Reply-To"], group.messageId);
+    assert.equal(mail.headers?.References, group.messageId);
+    assert.equal(mail.replyTo, undefined);
+    assert.equal(mail.bcc, undefined);
+    assert.doesNotMatch(JSON.stringify(mail), /tasks\/|[a-f0-9]{48}/);
+  }
+  assert.equal(Array.from(kv.list({ prefix: "access:" })).length, 0);
+  const headers = [
+    "To: " + env.INBOX,
+    "References: <new@example.org>",
+    "In-Reply-To: <out-2@example.org>",
+  ];
+  assert.equal(await parse(guest, "guest", headers), null);
+  const follow = await parse(peer, "peer", [...headers, "Cc: " + job.sender]);
+  assert.ok(follow);
+  await tasks.accept(follow);
+  assert.equal(jobs.at(-1)?.token, undefined);
+  assert.ok(jobs.at(-1)?.context?.includes("Gotowe"));
+  await tasks.send(follow, "Re: produkt", "Aktualizacja");
+  assert.deepEqual(mails.at(-1)?.cc, [job.sender]);
+  assert.equal(
+    mails.at(-1)?.headers?.References,
+    "<new@example.org> <out-2@example.org> <peer@example.org>",
+  );
+  const indirect = await parse(job.sender, "other", [
+    "To: " + env.INBOX,
+    "References: <out-2@example.org>",
+    "In-Reply-To: <unknown@example.org>",
+  ]);
+  assert.ok(indirect);
+  await tasks.accept(indirect);
+  assert.equal(jobs.at(-1)?.token, undefined);
+  const direct = await parse(job.sender, "private", headers);
+  assert.ok(direct);
+  await tasks.accept(direct);
+  assert.equal(jobs.at(-1)?.token, token);
+  await tasks.send(direct, "Re: produkt", "Prywatnie", [], token);
+  assert.equal(mails.at(-1)?.cc, undefined);
+  assert.equal(mails.at(-1)?.replyTo, "poppy+" + token + "@example.org");
+  assert.ok(mails.at(-1)?.text?.includes(url + "#"));
+  assert.equal(mails.length, 4);
+});
+
+test("thread history requires prior participation and grants no review authority", async () => {
+  const { tasks, jobs, env } = fixture();
+  const message = { ...job, cc: ["two@example.org"] };
+  await tasks.accept(message);
+  const reply = {
+    ...job,
+    id: "b".repeat(64),
+    messageId: "<follow@example.org>",
+    sender: "two@example.org",
+    references: [job.messageId],
+    parent: job.messageId,
+  };
+  await tasks.accept(reply);
+  assert.ok(jobs.at(-1)?.context?.includes(job.text));
+  assert.equal(jobs.at(-1)?.token, undefined);
+  env.SENDERS += ",three@example.org";
+  await tasks.accept({ ...reply, id: "c".repeat(64), sender: "three@example.org" });
+  assert.equal(jobs.at(-1)?.context, undefined);
 });

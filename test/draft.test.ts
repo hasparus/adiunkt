@@ -20,12 +20,18 @@ const git = {
 const change = { path, before: "old", after: "new" };
 test("assistant reads only the pinned snapshot and sends no envelope metadata", async () => {
   let turn = 0;
-  const proposal = await plan(job, git, async (input) => {
-    assert.equal(input.includes(job.sender), false);
-    if (turn++ === 0) return JSON.stringify({ read: [path] });
-    assert.ok(input.includes(JSON.stringify({ [path]: "old" })));
-    return JSON.stringify({ message: "done", changes: [change] });
-  });
+  const proposal = await plan(
+    { ...job, cc: ["guest@example.org"], context: "earlier question" },
+    git,
+    async (input) => {
+      assert.equal(input.includes(job.sender), false);
+      assert.equal(input.includes("guest@example.org"), false);
+      assert.ok(input.includes("earlier question"));
+      if (turn++ === 0) return JSON.stringify({ read: [path] });
+      assert.ok(input.includes(JSON.stringify({ [path]: "old" })));
+      return JSON.stringify({ message: "done", changes: [change] });
+    },
+  );
   assert.deepEqual(proposal.result.changes, [change]);
   assert.equal(turn, 2);
 });

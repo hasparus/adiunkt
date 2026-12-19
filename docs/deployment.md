@@ -111,6 +111,15 @@ entry and upload the registry again. Remove the address from `SENDERS` to revoke
 
 ## Email
 
+Address the agent in To or Cc. Replies and attachments go to the sender and the current
+visible recipients, including guests. Reply privately to drop the group. Bcc delivery stays private.
+Cloudflare accepts up to 50 recipients including the sender.
+
+Only authenticated senders in `SENDERS` can start work. Group mail omits private board links
+and tagged reply addresses. For a decision, the requester must reply to the review message
+itself. Other authorized participants can ask follow-up questions or start a separate task.
+The agent uses up to 5,000 characters of thread context for 30 days.
+
 Protect authorized mailboxes with MFA. An email reply can authorize publication independently of a passkey.
 The model interprets approval and checks conditions against the diff. Test conditional replies,
 quoted messages and requests to wait before granting production access.
@@ -172,7 +181,10 @@ Review CI and merge on GitHub. Each mailbox can enable local inspection independ
 
 ## Task history
 
-New threads receive a private link to `/tasks/{agent}`. Links expire after 30 days.
+The queue sends a receipt for each accepted message before calling the model.
+A failed send retries with the job. The journal stores outbound message IDs for
+delivery checks in Cloudflare. Direct replies include a private link to
+`/tasks/{agent}`. Links expire after 30 days.
 Anyone with a link can see that sender’s board. Moving cards changes the layout until
 the next status change. Approval still requires a passkey or an authenticated email.
 

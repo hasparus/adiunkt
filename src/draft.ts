@@ -30,6 +30,7 @@ export async function plan(
       observations,
       subject: job.subject,
       text: job.text,
+      thread: job.context,
       paths,
       files: Object.fromEntries(files),
     });

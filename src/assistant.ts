@@ -4,7 +4,6 @@ import { z } from "zod";
 import type { MuminekGitHub, MusselGitHub } from "./github-service.ts";
 import type { Drafting } from "./worker.ts";
 
-import { mailbox } from "./avatar.ts";
 import { board, event, type Stage } from "./board.ts";
 import { previewTool, type PreviewEnv } from "./dev-server.ts";
 import { plan, type Proposal } from "./draft.ts";
@@ -59,8 +58,11 @@ export class Task extends DurableObject<Env> {
   async accept(job: Job) {
     await this.tasks.accept(job);
   }
-  async mail(sender: string, body: string) {
-    return this.tasks.mail(sender, body);
+  async acknowledge(job: Job) {
+    await this.tasks.acknowledge(job);
+  }
+  async send(job: Job, subject: string, text: string, files: EmailAttachment[]) {
+    return this.tasks.send(job, subject, text, files);
   }
   async avatar(value?: string) {
     return this.tasks.avatar(value);
@@ -130,10 +132,12 @@ export class Task extends DurableObject<Env> {
     const tracker = this.env.Tasks.getByName("board");
     const start = Date.now();
     const costs = usage();
-    let stage: Stage = attempt >= 6 ? "failed" : "working";
+    let stage: Stage = attempt >= 6 ? "failed" : "queued";
     this.busy = true;
     try {
       const { storage } = this.ctx;
+      await tracker.acknowledge(job);
+      if (attempt < 6) stage = "working";
       await tracker.update(job.id, "working");
       let reply = await storage.get<string | { text: string; media: Media } | false>("reply");
       if (reply === false) return;
@@ -169,24 +173,19 @@ export class Task extends DurableObject<Env> {
           }),
         ])
         .parse(reply);
-      await this.env.EMAIL.send({
-        from: mailbox(this.env.AGENT_NAME, this.env.INBOX, await tracker.avatar()),
-        to: job.sender,
-        subject:
-          "Re: " +
-          (job.subject || this.env.AGENT_NAME)
-            .replaceAll(/[\r\n]/g, " ")
-            .replace(/^(Re: )+/i, "")
-            .slice(0, 150),
-        attachments: await attachments(mail.media, async (scope, id) =>
-          this.env.DevServer.getByName(scope).file(id),
-        ),
-        ...(await tracker.mail(job.sender, mail.text)),
-        headers: { "Auto-Submitted": "auto-replied" },
-      });
+      const subject =
+        "Re: " +
+        (job.subject || this.env.AGENT_NAME)
+          .replaceAll(/[\r\n]/g, " ")
+          .replace(/^(Re: )+/i, "")
+          .slice(0, 150);
+      const files = await attachments(mail.media, async (scope, id) =>
+        this.env.DevServer.getByName(scope).file(id),
+      );
+      const messageId = await tracker.send(job, subject, mail.text, files);
       stage = storage.kv.get("failed") ? "failed" : storage.kv.get("pr") ? "pr" : "done";
       await storage.put("reply", false);
-      await tracker.record(job.id, { kind: "sent", text: mail.text });
+      await tracker.record(job.id, { kind: "sent", text: mail.text, messageId });
     } finally {
       this.busy = false;
       await tracker.update(job.id, stage, this.ctx.storage.kv.get<number>("pr"), {

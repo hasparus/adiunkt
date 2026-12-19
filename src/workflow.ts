@@ -105,7 +105,7 @@ export class Workflow {
           mode,
           subject: job.subject,
           text: request,
-          previous: current?.summary,
+          previous: current?.summary ?? job.context,
           base: snapshot.base,
           paths: snapshot.paths,
         },

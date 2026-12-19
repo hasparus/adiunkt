@@ -4,8 +4,12 @@ import { z } from "zod";
 import { digest } from "./auth.ts";
 import { incoming } from "./decisions.ts";
 import { attachment } from "./media.ts";
+import { ancestry, participants, redactAccess } from "./thread.ts";
 export type Job = {
-  threadReply?: boolean;
+  cc?: string[];
+  references?: string[];
+  parent?: string;
+  context?: string;
   messageId?: string;
   token?: string;
   id: string;
@@ -72,20 +76,23 @@ export async function receive(
   if (
     values("message-id").length !== 1 ||
     !msg.messageId ||
-    !/^<[^<>\s]{1,250}>$/.test(msg.messageId)
+    !/^<[^<>\s\p{C}]{1,250}>$/u.test(msg.messageId)
   )
     return null;
+  const cc = participants([...values("to"), ...values("cc")], to, inbox, sender);
+  if (cc.length >= 50) return null;
   const id = await digest(sender + " " + msg.messageId);
   const job: Job = {
     id,
     messageId: msg.messageId,
-    threadReply: values("in-reply-to").length > 0 || values("references").length > 0,
+    ...(cc.length > 0 && { cc }),
+    ...ancestry(values("in-reply-to"), values("references")),
     sender,
     subject: msg.subject?.slice(0, 300) ?? "",
     text:
       msg.attachments.length > 0 || !msg.text?.trim() || msg.text.length > 12_000
         ? null
-        : msg.text.trim(),
+        : redactAccess(msg.text.trim()),
   };
   if (route.kind === "reply") job.token = route.token;
   return job;

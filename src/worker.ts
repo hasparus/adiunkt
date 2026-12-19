@@ -13,7 +13,7 @@ import type { BoardService } from "./assistant.ts";
 import type { PoppyGitHub } from "./github-service.ts";
 
 import { auth, loginPage } from "./auth.ts";
-import { mailbox, validEmoji } from "./avatar.ts";
+import { validEmoji } from "./avatar.ts";
 import { board, event, type Stage } from "./board.ts";
 import { reserveBrowser } from "./browser-budget.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
@@ -323,21 +323,21 @@ export class Poppy extends DurableObject<Env> {
           ? await this.current.run(id, async () => this.deliver(job, attempt))
           : await this.deliver(job, attempt);
       }
-      const id = job.token
-        ? this.ctx.storage.kv.get<{ id: string }>("ticket:" + job.token)?.id
-        : job.id;
-      if (!id) return await this.deliver(job, attempt);
-      if (
-        job.token &&
-        attempt === 1 &&
-        this.ctx.storage.kv.get<{ sender: string }>("ticket:" + job.token)?.sender === job.sender
-      )
+      if (!allowed(this.env).includes(job.sender)) return true;
+      const ticket = job.token
+        ? this.ctx.storage.kv.get<{ id: string; sender: string }>("ticket:" + job.token)
+        : undefined;
+      if (job.token && ticket?.sender !== job.sender) return true;
+      const id = ticket?.id ?? job.id;
+      if (this.ctx.storage.kv.get("reply:" + job.id) === false) return true;
+      if (ticket && attempt === 1)
         this.history.record(id, {
           kind: "received",
           subject: job.subject,
           text: job.text,
           message: job.id,
         });
+      await this.tasks.acknowledge(job, id);
       const start = Date.now();
       const costs = usage();
       const stage = () => this.ctx.storage.kv.get<{ stage: Stage }>("review:" + id)?.stage;
@@ -381,21 +381,13 @@ export class Poppy extends DurableObject<Env> {
     const subject = (response.subject || job.subject || "Iramako")
       .replaceAll(/[\r\n]/g, " ")
       .slice(0, 150);
-    const mail: EmailMessageBuilder = {
-      from: mailbox("poppy", this.env.INBOX, this.tasks.avatar()),
-      to: job.sender,
-      subject: "notice" in job ? subject : "Re: " + subject.replace(/^(Re: )+/i, ""),
-      ...(await this.tasks.mail(job.sender, response.text)),
-      headers: { "Auto-Submitted": "auto-replied" },
-    };
-    if (response.media)
-      mail.attachments = await attachments(response.media, async (scope, id) =>
-        this.env.DevServer.getByName(scope).file(id),
-      );
-    if (token) mail.replyTo = replyAddress(this.env.INBOX, token);
-    await this.env.EMAIL.send(mail);
+    const files = await attachments(response.media, async (scope, id) =>
+      this.env.DevServer.getByName(scope).file(id),
+    );
+    const title = "notice" in job ? subject : "Re: " + subject.replace(/^(Re: )+/i, "");
+    const messageId = await this.tasks.send(job, title, response.text, files, token);
     const id = this.current.getStore();
-    if (id) this.history.record(id, { kind: "sent", text: response.text });
+    if (id) this.history.record(id, { kind: "sent", text: response.text, messageId });
     await this.ctx.storage.put(key, false);
     return true;
   }

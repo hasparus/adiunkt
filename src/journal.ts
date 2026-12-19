@@ -2,7 +2,7 @@ import type { Usage } from "./meter.ts";
 
 export type Entry =
   | { kind: "received"; subject: string; text: string | null; message: string }
-  | { kind: "sent"; text: string }
+  | { kind: "sent"; text: string; messageId?: string | undefined }
   | {
       kind: "stage";
       stage: string;
@@ -25,7 +25,7 @@ export type Entry =
   | { kind: "read"; session: string; base: string; path: string }
   | { kind: "inspect"; session: string; request: string; metrics: string }
   | { kind: "error"; category: string }
-  | { kind: "receipt"; sent: boolean };
+  | { kind: "receipt"; sent: boolean; messageId?: string | undefined };
 
 type SQL = Pick<SqlStorage, "exec">;
 export function journal(sql: SQL) {
