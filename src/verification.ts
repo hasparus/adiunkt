@@ -107,7 +107,10 @@ export async function inspectReview(
         wide.jpeg,
       ),
     );
-    if (!passed(after.metrics, verdict.pass) || !passed(wide.metrics, true, desktop))
+    if (
+      !passed(after.metrics, verdict.pass, undefined, before.metrics) ||
+      !passed(wide.metrics, true, desktop)
+    )
       return {
         status: "repair",
         feedback:

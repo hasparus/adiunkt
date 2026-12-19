@@ -154,14 +154,21 @@ export async function capturePair(
   );
 }
 
+type PageMetrics = { width: number; text: string; status: number; errors: string[] };
 export function passed(
-  metrics: { width: number; text: string; status: number; errors: string[] },
+  metrics: PageMetrics,
   agentPassed: boolean,
   screen = viewport,
+  original?: PageMetrics,
 ) {
+  const unchanged =
+    original?.status === 200 &&
+    original.errors.length === 0 &&
+    original.text.trim().length > 0 &&
+    metrics.width === original.width;
   return (
     agentPassed &&
-    metrics.width <= screen.width + 1 &&
+    metrics.width <= screen.width + (unchanged ? 4 : 1) &&
     metrics.text.trim().length > 0 &&
     metrics.status === 200 &&
     metrics.errors.length === 0

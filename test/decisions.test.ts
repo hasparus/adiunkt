@@ -118,6 +118,18 @@ test("visual signoff requires a working mobile page", () => {
   for (const change of [{ width: 800 }, { text: "" }, { status: 500 }, { errors: ["exception"] }])
     assert.ok(!passed({ ...metrics, ...change }, true));
 });
+test("a small existing mobile overflow cannot trigger a repair by itself", () => {
+  const original = { width: 393, text: "UNO", status: 200, errors: [] };
+  const page = { ...original, text: "UNO · Udostępnij" };
+  assert.ok(passed(page, true, undefined, original));
+  assert.ok(!passed(page, false, undefined, original));
+  assert.ok(!passed(page, true, undefined, { ...original, width: 390 }));
+  assert.ok(!passed(page, true, undefined, { ...original, status: 404 }));
+  assert.ok(!passed({ ...page, width: 394 }, true, undefined, original));
+  assert.ok(!passed({ ...page, errors: ["broken"] }, true, undefined, original));
+  const wide = { ...page, width: 480 };
+  assert.ok(!passed(wide, true, undefined, wide));
+});
 const req = (token: string) =>
   new Request("https://example.org", { headers: { cookie: "__Host-poppy=" + token } });
 test("multiple sessions, revocation and expiry are checked on each request", async () => {
