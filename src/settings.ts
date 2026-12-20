@@ -34,7 +34,7 @@ function selector(inboxes: Inbox[], current: Inbox | undefined, admin: boolean) 
         (i === current ? " selected" : "") +
         ">" +
         i.name +
-        (i.active ? "" : " · pauza") +
+        (i.active ? "" : i.installation === null ? " · czeka na GitHub" : " · pauza") +
         "</option>",
     )
     .join("");
@@ -131,6 +131,7 @@ export async function settings(
   const field = (key: string) => escape(form?.get(key) ?? "");
   const policy = form?.get("policy") ?? selected?.policy ?? "pull-request";
   const active = form ? form.has("active") : (selected?.active ?? true);
+  const pending = selected?.installation === null;
   const nonce = random();
   return new Response(
     `<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Skrzynki · adiunkt</title>
@@ -162,7 +163,11 @@ ${
 ${
   manage
     ? selected
-      ? `<br><small>Instalacja GitHub #${selected.installation}</small>
+      ? `<br><small>${
+          pending
+            ? 'Brak potwierdzenia dostępu. <a href="https://github.com/apps/adiunkt/installations/new" target="_blank" rel="noreferrer">Nadaj dostęp w GitHubie</a>, a potem aktywuj skrzynkę.'
+            : "Instalacja GitHub #" + selected.installation
+        }</small>
 <input type="hidden" name="name" value="${selected.name}">
 <input type="hidden" name="repository" value="${selected.repository}">
 <input type="hidden" name="policy" value="${selected.policy}">
@@ -173,7 +178,7 @@ ${env.WEB ? '<label><input name="sandbox" type="checkbox"' + (form?.has("sandbox
 }
 ${manage ? `<label>Dozwolone adresy e-mail<textarea name="senders" required rows="3" placeholder="jeden adres w wierszu">${escape(form?.get("senders") ?? selected?.senders.join("\n") ?? "")}</textarea><small>Administrator ma dostęp do każdej skrzynki.</small></label>` : ""}
 ${instructions(form?.get("instructions") ?? selected?.instructions ?? "")}
-${manage ? '<label><input name="active" type="checkbox"' + (active ? " checked" : "") + "> Aktywna skrzynka</label>" : ""}
+${manage ? '<label><input name="active" type="checkbox"' + (active ? " checked" : "") + "> " + (pending ? "Sprawdź dostęp i aktywuj skrzynkę" : "Aktywna skrzynka") + "</label>" : ""}
 <footer>${selected?.active ? '<a href="/tasks/' + selected.name + '">tablica zadań</a>' : "<span></span>"}<button>${selected ? "Zapisz" : "Dodaj skrzynkę"}</button></footer></form>
 ${manage && selected ? device(selected, env.ADMIN_EMAIL) : ""}
 ${invitation ? '<label>Link do przekazania prywatnie · ważny 15 minut<input readonly value="' + escape(invitation) + '"></label>' : ""}</main>

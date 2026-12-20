@@ -1,6 +1,6 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 
-import { installationFor, issue, type Credentials } from "./github-app.ts";
+import { initialInstallation, installationFor, issue, type Credentials } from "./github-app.ts";
 import { directory, enrollment, type Inbox, type Enrollment } from "./inboxes.ts";
 import { selectedRepository } from "./repositories.ts";
 
@@ -15,10 +15,12 @@ export class Directory<Env extends Credentials = Credentials> extends DurableObj
   async save(input: Enrollment, legacy: boolean) {
     const data = enrollment.parse(input);
     const current = this.records.lookup(data.name);
-    const installation =
-      current && (current.active || !data.active)
-        ? current.installation
-        : await installationFor(this.env, selectedRepository(data.repository));
+    if (!data.active || current?.active)
+      return this.records.save(data, current?.installation ?? null, legacy);
+    const repo = selectedRepository(data.repository);
+    const installation = current
+      ? await installationFor(this.env, repo)
+      : await initialInstallation(this.env, repo);
     return this.records.save(data, installation, legacy);
   }
   async issueToken(slug: string) {

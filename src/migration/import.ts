@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { installationFor, type Credentials } from "../github-app.ts";
+import { initialInstallation, type Credentials } from "../github-app.ts";
 import { enrollment } from "../inboxes.ts";
 import { selectedRepository } from "../repositories.ts";
 
@@ -32,7 +32,7 @@ export async function grants(env: Grants, senders: z.infer<typeof allowlists>) {
         sandbox: true,
         revision: 0,
       });
-      return { input, legacy, installation: await installationFor(env, repo) };
+      return { input, legacy, installation: await initialInstallation(env, repo) };
     }),
   );
 }

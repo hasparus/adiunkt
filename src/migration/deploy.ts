@@ -15,6 +15,8 @@ const sha = z
 const token = process.env.CLOUDFLARE_API_TOKEN;
 if (!token) throw new Error("Set CLOUDFLARE_API_TOKEN in GitHub Actions");
 
+class CloudflareUnavailable extends Error {}
+
 async function api<T>(
   path: string,
   schema: z.ZodType<T>,
@@ -28,7 +30,11 @@ async function api<T>(
     signal: AbortSignal.timeout(20_000),
     redirect: "error",
   });
-  if (!response.ok) throw new Error("Cloudflare " + response.status + " at " + path);
+  if (!response.ok) {
+    const message = "Cloudflare " + response.status + " at " + path;
+    if (response.status >= 500) throw new CloudflareUnavailable(message);
+    throw new Error(message);
+  }
   const data = z
     .object({ success: z.literal(true), result: schema })
     .safeParse(await response.json());
@@ -91,21 +97,25 @@ async function ready() {
     return status.results[0]?.rows[0]?.[0];
   }
   let initialized = false;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 108; i++) {
     await delay(10_000);
-    initialized ||=
-      (await query(
-        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'cutover'",
-      )) === 1;
-    if (!initialized) continue;
-    const state = await query("SELECT coalesce(max(ready), -1) FROM cutover");
-    if (state === 1) return;
-    if (state === -1)
-      throw new Error(
-        "Add sender lists to Directory/inboxes in SQLite and rerun CI. See docs/deployment.md#migration.",
-      );
+    try {
+      initialized ||=
+        (await query(
+          "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'cutover'",
+        )) === 1;
+      if (!initialized) continue;
+      const state = await query("SELECT coalesce(max(ready), -1) FROM cutover");
+      if (state === 1) return;
+      if (state === -1)
+        throw new Error(
+          "Add sender lists to Directory/inboxes in SQLite and rerun CI. See docs/deployment.md#migration.",
+        );
+    } catch (error) {
+      if (!(error instanceof CloudflareUnavailable)) throw error;
+    }
   }
-  throw new Error("Import incomplete. Check the broker logs and GitHub grants.");
+  throw new Error("Import incomplete. Check the broker schedule and logs.");
 }
 
 async function adopt(worker: "adiunkt" | "adiunkt-github") {

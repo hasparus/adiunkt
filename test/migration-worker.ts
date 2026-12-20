@@ -30,6 +30,28 @@ const handler = {
         return new Response(null, { status: 409 });
       }
     }
+    if (path === "/token") {
+      try {
+        await registry.issueToken("mussel");
+        return new Response(null);
+      } catch {
+        return new Response(null, { status: 403 });
+      }
+    }
+    if (path === "/activate") {
+      const current = await registry.lookup("mussel");
+      if (!current) throw new Error("Missing inbox");
+      const { installation: _installation, legacy: _legacy, ...row } = current;
+      try {
+        const { name, installation, active, revision } = await registry.save(
+          { ...row, active: true },
+          false,
+        );
+        return Response.json({ name, installation, active, revision });
+      } catch {
+        return new Response(null, { status: 409 });
+      }
+    }
     if (path === "/pause") {
       const current = await registry.lookup("muminek");
       if (!current) throw new Error("Missing inbox");

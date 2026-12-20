@@ -52,6 +52,14 @@ export async function installationFor(env: Credentials, repo: Repository) {
   if (account.login !== repo.owner) throw new Error("Unexpected installation owner");
   return id;
 }
+export async function initialInstallation(env: Credentials, repo: Repository) {
+  try {
+    return await installationFor(env, repo);
+  } catch {
+    return null;
+  }
+}
+
 export async function issue(env: Credentials, repo: Repository, expected?: number) {
   const id = await installationFor(env, repo);
   if (expected !== undefined && id !== expected) throw new Error("Installation changed");

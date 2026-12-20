@@ -174,10 +174,14 @@ other workloads and plan fees. Cloudflare imposes no maximum lifetime on active 
 
 ## Inboxes
 
-1. Grant the GitHub App access to a selected repository.
+1. Grant the GitHub App access to a selected repository now or after registration.
 2. Sign in with the administrator passkey at `/admin`. Enter a mailbox name, `owner/repo`, allowed senders and optional instructions. The address uses the host of `ORIGIN`.
 3. Choose PR handoff or publication after approval. Choose local inspection for supported projects. Repository, installation, inspection mode and publication policy stay pinned to the inbox.
 4. Save. To enroll a sender’s passkey, select their address and share the single-use invitation privately. It expires in 15 minutes. Email approval also works without a passkey.
+
+An inbox stays inactive until GitHub confirms the installation. Grant access, then
+select **Sprawdź dostęp i aktywuj skrzynkę** and save at `/admin`. No redeploy is required.
+For a new address, use a dedicated subdomain catch-all or add an exact route to `adiunkt`.
 
 Pause an inbox or edit its senders and instructions at `/admin`. Paused inboxes reject new mail. Already running work may finish. Queued mail retries every 15 minutes while paused. After the retry limit, recover it from the dead-letter queue.
 
@@ -199,10 +203,10 @@ INSERT INTO cutover (id, senders) VALUES (1, '{
 }');
 ```
 
-Rerun CI on `main`. The broker verifies each repository grant against GitHub, saves
-the inboxes and clears the import row’s addresses in one transaction. CI reads
-only the import status. If validation fails, correct the row while `ready = 0`
-and retry. After import, edit senders at `/admin`.
+Rerun CI on `main`. The broker checks each repository independently and imports
+unverified inboxes as inactive. It saves the inboxes and clears the staged addresses
+in one transaction. CI reads only the import status. Correct invalid sender lists
+while `ready = 0`. After import, edit senders at `/admin`.
 
 The original Poppy object keeps its history and review links. Secondary histories
 stay with their original Workers. Poppy retains review and publication rights.
