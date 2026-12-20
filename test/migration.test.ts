@@ -17,6 +17,7 @@ test("migration verifies every installation before saving any inbox and never ov
   const contents = script.outputFiles[0]?.text;
   assert.ok(contents);
   let granted = false;
+  let requests = 0;
   const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
     format: "pem",
     type: "pkcs1",
@@ -38,19 +39,13 @@ test("migration verifies every installation before saving any inbox and never ov
             POPPY_REPOSITORIES: text("owner/flowers"),
             MUMINEK_REPOSITORIES: text("owner/books"),
             MUSSEL_REPOSITORIES: text("second/library"),
-            MIGRATION_SENDERS: text(
-              JSON.stringify({
-                poppy: ["a@example.com"],
-                muminek: ["b@example.com"],
-                mussel: ["c@example.com"],
-              }),
-            ),
           },
         },
         dev: {
           outboundService: {
             type: "fetcher",
             handler(req) {
+              requests++;
               const owner = new URL(req.url).pathname.split("/")[2];
               if (!granted && owner === "second") return new Response(null, { status: 404 });
               return Response.json({
@@ -67,8 +62,26 @@ test("migration verifies every installation before saving any inbox and never ov
   });
   t.after(async () => mf.dispose());
   const run = async (path: string) => mf.dispatchFetch("https://example.org/" + path);
+  const stage = async (senders: Record<string, string[]>) => {
+    const response = await mf.dispatchFetch("https://example.org/stage", {
+      method: "POST",
+      body: JSON.stringify(senders),
+    });
+    assert.equal(response.status, 200);
+  };
+  const state = async () => (await run("state")).json();
+  assert.deepEqual(await (await run("run")).json(), { inboxes: [] });
+  assert.deepEqual(await state(), []);
+  const partial = { poppy: ["a@example.com"], muminek: ["b@example.com"] };
+  for (const invalid of [partial, { ...partial, mussel: ["invalid"] }]) {
+    await stage(invalid);
+    assert.equal((await run("run")).status, 409);
+  }
+  assert.equal(requests, 0);
+  await stage({ ...partial, mussel: ["c@example.com"] });
   assert.equal((await run("run")).status, 409);
   assert.deepEqual(await (await run("list")).json(), { inboxes: [] });
+  assert.deepEqual(await state(), [{ ready: 0, cleared: 0 }]);
   granted = true;
   const imported = await run("run");
   assert.equal(imported.status, 200);
@@ -91,7 +104,10 @@ test("migration verifies every installation before saving any inbox and never ov
       legacy: name === "poppy",
     })),
   });
+  assert.deepEqual(await state(), [{ ready: 1, cleared: 1 }]);
+  const beforeRetry = requests;
   const edited = await (await run("pause")).json();
   assert.match(JSON.stringify(edited), /"active":false/);
   assert.deepEqual(await (await run("run")).json(), edited);
+  assert.equal(requests, beforeRetry);
 });

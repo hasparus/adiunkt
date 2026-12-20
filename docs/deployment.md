@@ -184,20 +184,33 @@ Pause an inbox or edit its senders and instructions at `/admin`. Paused inboxes 
 ### Migration
 
 For the three original Workers, drain the queues and export any secondary session histories.
-Set the temporary GitHub Actions secret `MIGRATION_SENDERS` to a JSON object mapping
-`poppy`, `muminek` and `mussel` to arrays of authorized email addresses. The administrator
-already has access to every inbox.
+Run CI on `main`. The first run deploys the private broker with its old entrypoints
+and stops before switching the public Worker if the sender lists are missing.
 
-The first deployment keeps the old broker entrypoints available while it checks
-each existing repository grant against GitHub. All three records are saved in one
-SQLite transaction. An import failure stops deployment before switching the public Worker.
+In the broker’s SQLite Durable Object (`Directory`, object name `inboxes`), insert
+the three lists together. Replace the example addresses. The administrator already
+has access to every inbox.
+
+```sql
+INSERT INTO cutover (id, senders) VALUES (1, '{
+  "poppy": ["one@example.org"],
+  "muminek": ["two@example.org"],
+  "mussel": ["three@example.org"]
+}');
+```
+
+Rerun CI on `main`. The broker verifies each repository grant against GitHub, saves
+the inboxes and clears the import row’s addresses in one transaction. CI reads
+only the import status. If validation fails, correct the row while `ready = 0`
+and retry. After import, edit senders at `/admin`.
+
 The original Poppy object keeps its history and review links. Secondary histories
 stay with their original Workers. Poppy retains review and publication rights.
 Muminek and Mussel open pull requests.
 
 Verify the boards and sign in at `/admin` to enroll passkeys. Redirect the secondary
-mail routes to `adiunkt` before retiring the old Workers. Delete `MIGRATION_SENDERS`
-from Actions and remove the old repository and sender secrets after cutover.
+mail routes to `adiunkt` before retiring the old Workers. Remove the old repository
+and sender secrets after cutover.
 Keep `ADMIN_EMAIL`, the provider key, `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`.
 
 ## Task history

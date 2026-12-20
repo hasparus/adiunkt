@@ -24,18 +24,35 @@ export class MusselGitHub extends WorkerEntrypoint<Grants> {
   }
 }
 
-export class Directory extends Registry<Grants & { MIGRATION_SENDERS: string }> {
+export class Directory extends Registry<Grants> {
   async migrate() {
     const { sql, kv } = this.ctx.storage;
-    sql.exec("CREATE TABLE IF NOT EXISTS cutover (ready INTEGER PRIMARY KEY)");
-    if (sql.exec("SELECT ready FROM cutover").toArray().length > 0) return;
-    const inputs = await grants(this.env, allowlists.parse(JSON.parse(this.env.MIGRATION_SENDERS)));
+    sql.exec(`CREATE TABLE IF NOT EXISTS cutover (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      senders TEXT,
+      ready INTEGER NOT NULL DEFAULT 0,
+      CHECK (
+        (ready = 0 AND senders IS NOT NULL AND json_valid(senders)) OR
+        (ready = 1 AND senders IS NULL)
+      )
+    )`);
+    const pending = sql
+      .exec<{ senders: string }>("SELECT senders FROM cutover WHERE ready = 0")
+      .toArray()[0];
+    if (!pending) return;
+    const parsed = allowlists.safeParse(JSON.parse(pending.senders));
+    if (!parsed.success) throw new Error("Invalid inbox allowlists");
+    const inputs = await grants(this.env, parsed.data);
     this.ctx.storage.transactionSync(() => {
+      const updated = sql.exec(
+        "UPDATE cutover SET ready = 1, senders = NULL WHERE ready = 0 AND senders = ?",
+        pending.senders,
+      );
+      if (!updated.rowsWritten) return;
       const records = directory(kv);
       if (records.list().length > 0) throw new Error("Directory already populated");
       for (const { input, legacy, installation } of inputs)
         records.save(input, installation, legacy);
-      sql.exec("INSERT INTO cutover VALUES (1)");
     });
   }
 }
