@@ -231,3 +231,14 @@ sender name use the saved Unicode character. Mail clients choose the profile ima
 [Kanban](https://shadcnstudio.com/r/components/base-nova/kanban-01.json)
 and [emoji picker](https://frimousse.liveblocks.io/r/emoji-picker) are adapted
 from [Shadcn Studio](licenses/shadcn-studio.txt) and [Frimousse](licenses/frimousse.txt).
+
+## Continuous deployment
+
+After migration, pushes to `hasparus/adiunkt` on `main` deploy both Workers through
+the GitHub `production` environment once CI passes. The deployment uses DeepSeek
+and enables the preview container. Pull requests run checks only.
+
+Set `CLOUDFLARE_API_TOKEN` in GitHub Actions for the target account. Restrict
+the production environment to `main`. Keep application secrets on the Workers.
+The job skips superseded commits and tags both Worker versions with the commit SHA.
+To retry a failed deployment, rerun the failed job on the current head of `main`.

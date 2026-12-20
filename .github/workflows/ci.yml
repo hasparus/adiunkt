@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -35,3 +35,44 @@ jobs:
       - run: nub run verify
       - run: nub run build
       - run: nub run test:browser
+
+  deploy:
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'hasparus/adiunkt'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: nubjs/setup-nub@v0.6.2
+        with:
+          nub-version: 0.11.4
+          node-version-file: package.json
+          cache: false
+      - run: nub install --frozen-lockfile
+      - name: Check current main
+        id: revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then echo "current=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Deploy GitHub broker and inboxes
+        if: steps.revision.outputs.current == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: d6ab64fe9bdf1199ece48f062c3802da
+          ADIUNKT_LIVE: "yes"
+          ADIUNKT_BILLING: deepseek
+          ADIUNKT_WEB: "yes"
+          ORIGIN: https://adiunkt.palestra.sh
+        run: |
+          : "${CLOUDFLARE_API_TOKEN:?Set the CLOUDFLARE_API_TOKEN Actions secret}"
+          node_modules/.bin/cf deploy --mode github --tag "$GITHUB_SHA"
+          node_modules/.bin/cf deploy --tag "$GITHUB_SHA"
+      - name: Check sign-in page
+        if: steps.revision.outputs.current == 'true'
+        run: |
+          curl --fail --silent --show-error --retry 3 --max-time 15 https://adiunkt.palestra.sh/ | grep -q 'Użyj klucza dostępu'
