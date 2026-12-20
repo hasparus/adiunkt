@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 
+import { adoptionFlags } from "../src/migration/adoption.ts";
+
 const text = (value: string) => ({ type: "text", value }) as const;
 test("migration verifies every installation before saving any inbox and never overwrites later edits", async (t) => {
   const script = await build({
@@ -110,4 +112,19 @@ test("migration verifies every installation before saving any inbox and never ov
   assert.match(JSON.stringify(edited), /"active":false/);
   assert.deepEqual(await (await run("run")).json(), edited);
   assert.equal(requests, beforeRetry);
+});
+
+test("only the original single-version deployments allow the first CLI takeover", () => {
+  const broker = { version_id: "6ab98f51-706e-4498-8c7a-55db06c3de2e", percentage: 100 };
+  const worker = { version_id: "053f1363-3998-4188-aae2-c245129ca52e", percentage: 100 };
+  const history = { deployments: [{ versions: [broker] }] };
+  assert.deepEqual(adoptionFlags("adiunkt-github", history), ["--force"]);
+  assert.deepEqual(adoptionFlags("adiunkt", history), []);
+  assert.deepEqual(adoptionFlags("adiunkt", { deployments: [{ versions: [worker] }] }), [
+    "--force",
+  ]);
+  history.deployments.unshift({ versions: [{ version_id: "new", percentage: 100 }] });
+  assert.deepEqual(adoptionFlags("adiunkt-github", history), []);
+  assert.throws(() => adoptionFlags("adiunkt", { deployments: [] }));
+  assert.throws(() => adoptionFlags("adiunkt", { deployments: [{ versions: [worker, broker] }] }));
 });

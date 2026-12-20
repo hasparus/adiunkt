@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 
+import { adoptionFlags, deployments } from "./adoption.ts";
+
 const account = z
   .string()
   .regex(/^[a-f0-9]{32}$/)
@@ -106,6 +108,13 @@ async function ready() {
   throw new Error("Import incomplete. Check the broker logs and GitHub grants.");
 }
 
+async function adopt(worker: "adiunkt" | "adiunkt-github") {
+  return adoptionFlags(
+    worker,
+    await api("/workers/scripts/" + worker + "/deployments", deployments),
+  );
+}
+
 async function migrate() {
   await drained();
   const { schedules } = await api(
@@ -113,7 +122,7 @@ async function migrate() {
     z.object({ schedules: z.array(z.object({ cron: z.string() })) }),
   );
   if (schedules.some((s) => s.cron !== "* * * * *")) throw new Error("Unexpected broker schedule");
-  deploy("--mode", "migration");
+  deploy("--mode", "migration", ...(await adopt("adiunkt-github")));
   try {
     await ready();
   } finally {
@@ -132,7 +141,10 @@ for (const key of ["ADMIN_EMAIL", "DEEPSEEK_API_KEY"]) {
   if (!current.has(key)) throw new Error("Missing " + key);
 }
 const broker = current.get("GITHUB")?.entrypoint;
-if (broker === "PoppyGitHub") await migrate();
-else if (broker === "GitHub") deploy("--mode", "github");
-else throw new Error("Unexpected GitHub broker");
-deploy();
+if (broker === "PoppyGitHub") {
+  await migrate();
+  deploy(...(await adopt("adiunkt")));
+} else if (broker === "GitHub") {
+  deploy("--mode", "github");
+  deploy();
+} else throw new Error("Unexpected GitHub broker");
