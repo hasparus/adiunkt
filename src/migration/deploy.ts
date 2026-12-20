@@ -1,11 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
-
-import { allowlists } from "./import.ts";
 
 const account = z
   .string()
@@ -81,44 +76,44 @@ async function drained() {
 async function ready() {
   const ns = (await bindings("adiunkt-github")).get("Directory")?.namespace_id;
   if (!ns) throw new Error("Missing Directory");
-  for (let i = 0; i < 60; i++) {
-    await delay(10_000);
+  async function query(sql: string) {
     const status = await api(
       "/workers/durable_objects/namespaces/" + ns + "/query/v2",
       z.object({ results: z.array(z.object({ rows: z.array(z.array(z.number())) })) }),
       {
         durable_object_name: "inboxes",
         jurisdiction: "none",
-        queries: [{ sql: "SELECT ready FROM cutover" }],
+        queries: [{ sql }],
       },
     );
-    if (status.results[0]?.rows[0]?.[0] === 1) return;
+    return status.results[0]?.rows[0]?.[0];
+  }
+  let initialized = false;
+  for (let i = 0; i < 60; i++) {
+    await delay(10_000);
+    initialized ||=
+      (await query(
+        "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'cutover'",
+      )) === 1;
+    if (!initialized) continue;
+    const state = await query("SELECT coalesce(max(ready), -1) FROM cutover");
+    if (state === 1) return;
+    if (state === -1)
+      throw new Error(
+        "Add sender lists to Directory/inboxes in SQLite and rerun CI. See docs/deployment.md#migration.",
+      );
   }
   throw new Error("Import incomplete. Check the broker logs and GitHub grants.");
 }
 
 async function migrate() {
-  const raw = process.env.MIGRATION_SENDERS;
-  try {
-    allowlists.parse(JSON.parse(raw ?? ""));
-  } catch {
-    throw new Error("Set MIGRATION_SENDERS for the first deployment");
-  }
-  delete process.env.MIGRATION_SENDERS;
   await drained();
   const { schedules } = await api(
     "/workers/scripts/adiunkt-github/schedules",
     z.object({ schedules: z.array(z.object({ cron: z.string() })) }),
   );
   if (schedules.some((s) => s.cron !== "* * * * *")) throw new Error("Unexpected broker schedule");
-  const temp = mkdtempSync(join(tmpdir(), "adiunkt-"));
-  try {
-    const file = join(temp, "migration.json");
-    writeFileSync(file, JSON.stringify({ MIGRATION_SENDERS: raw }), { mode: 0o600 });
-    deploy("--mode", "migration", "--secrets-file", file);
-  } finally {
-    rmSync(temp, { recursive: true, force: true });
-  }
+  deploy("--mode", "migration");
   try {
     await ready();
   } finally {
@@ -127,12 +122,6 @@ async function migrate() {
       z.object({ schedules: z.array(z.object({ cron: z.string() })).length(0) }),
       [],
       "PUT",
-    );
-    await api(
-      "/workers/scripts/adiunkt-github/secrets/MIGRATION_SENDERS",
-      z.nullable(z.object({})),
-      undefined,
-      "DELETE",
     );
   }
   await drained();
@@ -144,8 +133,6 @@ for (const key of ["ADMIN_EMAIL", "DEEPSEEK_API_KEY"]) {
 }
 const broker = current.get("GITHUB")?.entrypoint;
 if (broker === "PoppyGitHub") await migrate();
-else if (broker === "GitHub") {
-  delete process.env.MIGRATION_SENDERS;
-  deploy("--mode", "github");
-} else throw new Error("Unexpected GitHub broker");
+else if (broker === "GitHub") deploy("--mode", "github");
+else throw new Error("Unexpected GitHub broker");
 deploy();
