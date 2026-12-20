@@ -33,7 +33,7 @@ export default defineConfig(({ mode }) => {
   const billing = process.env.ADIUNKT_BILLING;
   if (billing && billing !== "openai" && billing !== "anthropic" && billing !== "deepseek")
     throw new Error("Unknown API provider");
-  const web = process.env.ADIUNKT_WEB;
+  const web = process.env.ADIUNKT_WEB === "yes" ? "{}" : process.env.ADIUNKT_WEB;
   const container = defineContainer({
     name: name + "-web",
     schedulingPolicy: "durable-object",

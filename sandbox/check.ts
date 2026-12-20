@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile, unlink } from "node:fs/promises";
@@ -8,24 +8,17 @@ import { json } from "node:stream/consumers";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, type Browser } from "playwright-core";
 
-import { run } from "./protocol.ts";
+import { launch, run } from "./protocol.ts";
 
 const { route, files, selector, width, height, settings, steps, video } = run.parse(
   await json(process.stdin),
 );
 const origin = "http://127.0.0.1:" + settings.port;
-const [program, ...args] = settings.command;
+const {
+  setup,
+  command: [program, ...args],
+} = launch(settings, await readFile("package.json", "utf8"), existsSync("bun.lock"));
 assert.equal(new URL(route, origin).origin, origin);
-for (const file of [
-  "package.json",
-  ...["bun.lock", "package-lock.json"].filter((path) =>
-    existsSync(import.meta.dirname + "/deps/" + path),
-  ),
-])
-  assert.ok(
-    (await readFile(file)).equals(await readFile(import.meta.dirname + "/deps/" + file)),
-    "Rebuild the sandbox dependencies",
-  );
 
 async function inspect(browser: Browser) {
   if (
@@ -45,16 +38,27 @@ async function inspect(browser: Browser) {
           : value === "$RANDOM"
             ? randomUUID()
             : value;
+  const environment = {
+    PATH: process.env.PATH,
+    HOME: "/tmp",
+    PORT: String(settings.port),
+    HOST: "127.0.0.1",
+    CI: "1",
+    EXPO_OFFLINE: "1",
+    ...env,
+  };
+  if (setup) {
+    const [tool, ...params] = setup;
+    execFileSync(tool, params, {
+      env: environment,
+      timeout: 30_000,
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+  }
   const server = spawn(program, args, {
     detached: true,
     stdio: ["ignore", "ignore", "inherit"],
-    env: {
-      PATH: process.env.PATH,
-      HOME: "/tmp",
-      PORT: String(settings.port),
-      HOST: "127.0.0.1",
-      ...env,
-    },
+    env: environment,
   });
   const page = await browser.newPage({
     viewport: { width, height },

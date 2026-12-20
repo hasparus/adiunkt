@@ -111,25 +111,51 @@ Check `adiunkt-failed` and the PR before retrying a failed delivery.
 
 ## Local inspection
 
-Set up a separate Docker build context for each deployment. Copy a trusted revision’s
-`package.json` and exactly one lockfile (`bun.lock` or `package-lock.json`) into an empty
-`sandbox/deps/`. Rebuild when either file changes. The image installs without lifecycle scripts.
+Set `ADIUNKT_WEB=yes` when building and deploying. Enable local inspection when
+registering an inbox. The same image handles projects with a root `package.json`
+and exactly one of `bun.lock` or `package-lock.json`. Use public npm dependencies.
+Private registries, workspaces and dependencies that need install scripts are unsupported.
 
-```sh
-export ADIUNKT_WEB='{"command":["bun","run","dev","--host","127.0.0.1","--port","6174"],"port":6174}'
-nubx cf build
+Each inspection boots a fresh container. Each inbox keeps one [immutable snapshot](https://developers.cloudflare.com/containers/guides/snapshots/)
+of installed dependencies. A change to the repository, container image, manifest or lockfile
+invalidates it. Snapshots expire after 30 days without a restore.
+
+On a miss, Adiunkt reads the manifests at the pinned revision, disables lifecycle scripts
+and allows only npm tarball downloads through a [Cloudflare intercept](https://developers.cloudflare.com/containers/configuration/outbound-traffic/#change-policies-at-runtime).
+It closes registry access and discards the install directory before taking the snapshot.
+The checkout, edits, setup scripts and browser run afterwards, offline.
+Trial edits cannot change the manifest or lockfile.
+
+Workers Logs records `preview` events with `cache` (hit, miss, rebuild or unavailable),
+`startupMs`, `saveMs`, snapshot `bytes` and total `elapsedMs`. Compare startup times
+for the same inbox. A failed restore consumes a start and retries from the image if
+budget remains. A failed save leaves the current preview usable.
+
+The runner calls `dev` with `--host 127.0.0.1 --port 6174`, or `start-web` with
+`--port 6174`. For custom startup add either script to the project’s `package.json`.
+
+```json
+{
+  "scripts": {
+    "adiunkt:setup": "node scripts/seed.js",
+    "adiunkt:preview": "vite --host $HOST --port $PORT"
+  }
+}
 ```
 
-Keep the variable set when deploying. The optional `env` map accepts test data.
-`$TEMP`, `$RANDOM` and `$ORIGIN` expand to a temporary path, UUID and local origin.
-Use disposable data only. The profile is visible to project code.
+`adiunkt:setup` runs offline after edits, once per inspection, with a 30-second timeout.
+`adiunkt:preview` replaces the default server. Both receive `HOST` and `PORT`.
+Use disposable data. A deployment-wide JSON profile in `ADIUNKT_WEB` can still set
+`command`, `port` and `env`. An explicit command takes precedence over project scripts.
+In `env`, `$TEMP`, `$RANDOM` and `$ORIGIN` expand to a temporary path, UUID and local origin.
+Never put credentials in the shared profile.
 
-Each inspection starts a fresh offline Cloudflare Container with the pinned GitHub archive,
+Each inspection uses the pinned GitHub archive,
 proposed edits and Chromium. The agent can inspect a route, interact, measure elements
 and choose up to four JPEG or WebM attachments. The media store expires after 14 days.
 Email copies and Pi sessions have independent retention.
 
-Containers run for at most three minutes per start. Each mailbox reserves up to
+Containers run for at most three minutes per start. All inboxes share up to
 200 starts in 32 days and each message gets six attempts. Failed attempts count.
 [Container charges](https://developers.cloudflare.com/containers/platform/pricing/) are separate from Browser Run.
 
@@ -150,7 +176,7 @@ other workloads and plan fees. Cloudflare imposes no maximum lifetime on active 
 
 1. Grant the GitHub App access to a selected repository.
 2. Sign in with the administrator passkey at `/admin`. Enter a mailbox name, `owner/repo`, allowed senders and optional instructions. The address uses the host of `ORIGIN`.
-3. Choose PR handoff or publication after approval. Choose local inspection only for a matching dependency image. Repository, installation, inspection mode and publication policy stay pinned to the inbox.
+3. Choose PR handoff or publication after approval. Choose local inspection for supported projects. Repository, installation, inspection mode and publication policy stay pinned to the inbox.
 4. Save. To enroll a sender’s passkey, select their address and share the single-use invitation privately. It expires in 15 minutes. Email approval also works without a passkey.
 
 Pause an inbox or edit its senders and instructions at `/admin`. Paused inboxes reject new mail. Already running work may finish. Queued mail retries every 15 minutes while paused. After the retry limit, recover it from the dead-letter queue.

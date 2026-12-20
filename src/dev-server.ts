@@ -1,11 +1,13 @@
-import { DurableObject } from "cloudflare:workers";
+import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 
 import type { github } from "./github.ts";
 import type { Change } from "./project.ts";
 
 import { webSettings } from "../sandbox/protocol.ts";
 import { digest } from "./auth.ts";
+import { event } from "./board.ts";
 import { reserveContainer } from "./browser-budget.ts";
+import { startPreview, type CachedDependencies, type PreviewProject } from "./dependencies.ts";
 import {
   archive,
   readCapture,
@@ -15,6 +17,13 @@ import {
   type Inspection,
   type Inspect,
 } from "./preview.ts";
+import { tarball } from "./registry.ts";
+
+export class Packages extends WorkerEntrypoint<{}, { enabled: boolean }> {
+  override async fetch(request: Request) {
+    return this.ctx.props.enabled ? tarball(request) : new Response(null, { status: 403 });
+  }
+}
 
 export interface PreviewEnv {
   WEB?: string;
@@ -25,20 +34,37 @@ export interface PreviewEnv {
 export function previewTool(
   env: PreviewEnv,
   id: string,
-  git: Pick<ReturnType<typeof github>, "read">,
+  git: Pick<ReturnType<typeof github>, "read" | "dependencies">,
+  storage: Pick<SyncKvStorage, "get" | "put">,
   token: () => Promise<string>,
 ) {
   const inspect: Inspect = async (base, query) => {
-    const files = await overlay(git, base, query);
-    if (!(await env.DevServer.getByName("budget").reserve()))
-      throw new Error("Mailbox inspection budget exhausted");
+    const started = Date.now();
+    const [files, dependencies] = await Promise.all([
+      overlay(git, base, query),
+      git.dependencies(base),
+    ]);
     const source = await archive(env.REPOSITORY, base, await token());
-    return env.DevServer.getByName(id).inspect(source, base, query, files);
+    const { capture, cached, metrics } = await env.DevServer.getByName(id).inspect(
+      source,
+      base,
+      query,
+      files,
+      {
+        repository: env.REPOSITORY,
+        dependencies,
+        cached: storage.get<CachedDependencies>("preview:dependencies"),
+      },
+    );
+    if (cached) storage.put("preview:dependencies", cached);
+    const [agent = "adiunkt", task] = id.split(":");
+    event(agent, "preview", task, { elapsedMs: Date.now() - started, ...metrics });
+    return capture;
   };
   return inspect;
 }
 
-export class DevServer extends DurableObject<{ WEB?: string }> {
+export class DevServer extends DurableObject<Omit<PreviewEnv, "REPOSITORY">> {
   private busy = false;
   async reserve() {
     return reserveContainer(this.ctx.storage.kv);
@@ -81,6 +107,7 @@ export class DevServer extends DurableObject<{ WEB?: string }> {
     base: string,
     query: Inspection,
     files: Record<string, string | null>,
+    project: PreviewProject,
   ) {
     const settings = webSettings.parse(JSON.parse(this.env.WEB ?? "null"));
     const { container } = this.ctx;
@@ -88,7 +115,13 @@ export class DevServer extends DurableObject<{ WEB?: string }> {
     if (!container || !image || this.busy) throw new Error("Preview unavailable");
     const count = this.ctx.storage.kv.get<number>("starts") ?? 0;
     if (count >= 6) throw new Error("Inspection budget exhausted");
-    this.ctx.storage.kv.put("starts", count + 1);
+    let starts = count;
+    const reserve = async () => {
+      if (starts >= 6) throw new Error("Inspection budget exhausted");
+      if (!(await this.env.DevServer.getByName("budget").reserve()))
+        throw new Error("Shared inspection budget exhausted");
+      this.ctx.storage.kv.put("starts", ++starts);
+    };
     this.busy = true;
     const signal = AbortSignal.timeout(150_000);
     try {
@@ -103,13 +136,18 @@ export class DevServer extends DurableObject<{ WEB?: string }> {
       history.push(record);
       this.ctx.storage.kv.put("history", history);
       if (container.running) await container.destroy();
-      container.start({
+      const packages = this.ctx.exports.Packages;
+      const { cached, metrics } = await startPreview(
+        container,
         image,
-        instance: "standard-2",
-        enableInternet: false,
-        entrypoint: ["sleep", "180"],
-      });
-      await container.setInactivityTimeout(180_000);
+        project,
+        {
+          packages: packages({ props: { enabled: true } }),
+          deny: packages({ props: { enabled: false } }),
+        },
+        reserve,
+        signal,
+      );
       const unpack = await container.exec(
         [
           "tar",
@@ -153,7 +191,7 @@ export class DevServer extends DurableObject<{ WEB?: string }> {
         !result.blank &&
         result.errors === 0;
       this.ctx.storage.kv.put("history", history);
-      return { ...result, screenshot, ...(clip && { video }) };
+      return { capture: { ...result, screenshot, ...(clip && { video }) }, cached, metrics };
     } finally {
       try {
         if (container.running) await container.destroy();

@@ -1,8 +1,4 @@
 *
-!deps
-deps/**
-!deps/package.json
-!deps/bun.lock
-!deps/package-lock.json
 !check.ts
 !protocol.ts
+!prepare.ts

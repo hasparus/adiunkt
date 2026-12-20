@@ -41,7 +41,15 @@ export function event(
   agent: string,
   status: string,
   id?: string,
-  details?: Usage & { attempt: number; elapsedMs: number; pr: number | undefined },
+  details?:
+    | (Usage & { attempt: number; elapsedMs: number; pr: number | undefined })
+    | {
+        cache: string;
+        elapsedMs: number;
+        startupMs: number;
+        saveMs: number;
+        bytes: number | undefined;
+      },
 ) {
   console.info({ agent, status, task: id?.slice(0, 16), ...details });
 }

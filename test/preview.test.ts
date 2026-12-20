@@ -95,6 +95,7 @@ test("browser requests are local and cannot modify the launch profile", async ()
       /Unsupported/,
     );
   }
+  await assert.rejects(readCapture(new Response("").body), /preview setup/);
   const output = await readCapture(Response.json(result).body);
   assert.equal(output.jpeg, result.jpeg);
   await assert.rejects(readCapture(new Response(new Uint8Array(5_000_001)).body), /too large/);
