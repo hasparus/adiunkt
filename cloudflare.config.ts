@@ -16,12 +16,13 @@ const common = {
 const broker = "adiunkt-github";
 
 export default defineConfig(({ mode }) => {
-  if (mode === "github")
+  if (mode === "github" || mode === "migration")
     return {
       worker: {
         ...common,
         name: broker,
-        entrypoint: "src/github-service.ts",
+        entrypoint: mode === "migration" ? "src/migration/broker.ts" : "src/github-service.ts",
+        triggers: mode === "migration" ? [triggers.scheduled({ schedule: "* * * * *" })] : [],
         env: { Directory: bindings.durableObject({ worker: broker, exportName: "Directory" }) },
         exports: { Directory: exports.durableObject({ storage: "sqlite" }) },
       },
