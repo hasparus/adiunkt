@@ -7,7 +7,7 @@ import test from "node:test";
 import { adoptionFlags } from "../src/migration/adoption.ts";
 
 const text = (value: string) => ({ type: "text", value }) as const;
-test("migration verifies every installation before saving any inbox and never overwrites later edits", async (t) => {
+test("a missing GitHub grant leaves only its inbox pending and can be verified after migration", async (t) => {
   const script = await build({
     entryPoints: ["test/migration-worker.ts"],
     bundle: true,
@@ -81,24 +81,20 @@ test("migration verifies every installation before saving any inbox and never ov
   }
   assert.equal(requests, 0);
   await stage({ ...partial, mussel: ["c@example.com"] });
-  assert.equal((await run("run")).status, 409);
-  assert.deepEqual(await (await run("list")).json(), { inboxes: [] });
-  assert.deepEqual(await state(), [{ ready: 0, cleared: 0 }]);
-  granted = true;
   const imported = await run("run");
   assert.equal(imported.status, 200);
   assert.deepEqual(await imported.json(), {
     legacy: "poppy",
     inboxes: [
       ["muminek", "owner/books", "b", 1],
-      ["mussel", "second/library", "c", 2],
+      ["mussel", "second/library", "c", null],
       ["poppy", "owner/flowers", "a", 1],
     ].map(([name, repository, user, installation]) => ({
       name,
       repository,
       installation,
       senders: [user + "@example.com"],
-      active: true,
+      active: installation !== null,
       sandbox: true,
       revision: 1,
       instructions: "",
@@ -107,6 +103,19 @@ test("migration verifies every installation before saving any inbox and never ov
     })),
   });
   assert.deepEqual(await state(), [{ ready: 1, cleared: 1 }]);
+  const beforeIssue = requests;
+  assert.equal((await run("token")).status, 403);
+  assert.equal(requests, beforeIssue);
+  assert.equal((await run("activate")).status, 409);
+  granted = true;
+  const activated = await run("activate");
+  assert.equal(activated.status, 200);
+  assert.deepEqual(await activated.json(), {
+    name: "mussel",
+    installation: 2,
+    active: true,
+    revision: 2,
+  });
   const beforeRetry = requests;
   const edited = await (await run("pause")).json();
   assert.match(JSON.stringify(edited), /"active":false/);

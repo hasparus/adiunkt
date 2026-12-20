@@ -24,21 +24,24 @@ export const enrollment = z.strictObject({
   revision: z.int().nonnegative(),
 });
 export type Enrollment = z.infer<typeof enrollment>;
-export type Inbox = Enrollment & { installation: number; legacy: boolean };
+export type Inbox = Enrollment & { legacy: boolean } & (
+    | { installation: number }
+    | { installation: null; active: false }
+  );
 export function directory(kv: SyncKvStorage) {
   const lookup = (slug?: string) => {
     const key = slug ?? kv.get<string>("legacy");
     if (!name.safeParse(key).success) return undefined;
     return kv.get<Inbox>("inbox:" + key);
   };
-  function save(input: Enrollment, installation: number, legacy = false) {
+  function save(input: Enrollment, installation: number | null, legacy = false) {
     const data = enrollment.parse(input);
     const current = lookup(data.name);
     if ((current?.revision ?? 0) !== data.revision) throw new Error("Stale settings");
     if (
       current &&
       (current.repository !== data.repository ||
-        current.installation !== installation ||
+        (current.installation !== null && current.installation !== installation) ||
         current.policy !== data.policy ||
         current.sandbox !== data.sandbox)
     )
@@ -46,7 +49,7 @@ export function directory(kv: SyncKvStorage) {
     if (legacy && !current && lookup()) throw new Error("Already migrated");
     const row: Inbox = {
       ...data,
-      installation,
+      ...(installation === null ? { active: false, installation } : { installation }),
       legacy: current?.legacy ?? legacy,
       revision: data.revision + 1,
     };

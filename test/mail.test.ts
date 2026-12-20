@@ -245,9 +245,12 @@ for (const [agent, policy] of [
       const inputs: string[] = [];
       const errors: unknown[] = [];
       let sends = 0;
+      let installed = agent !== "new-inbox";
 
       async function outbound(request: Request) {
         try {
+          if (!installed && request.url.endsWith("/installation"))
+            return new Response(null, { status: 404 });
           if (request.url === "https://api.github.com/app/installations/42/access_tokens") {
             assert.deepEqual(
               z.object({ repositories: z.array(z.string()) }).parse(await request.json())
@@ -321,6 +324,21 @@ for (const [agent, policy] of [
       assert.equal(added.status, 303, (await added.text()).slice(-180));
       const cookie = "__Host-adiunkt=" + "a".repeat(48);
       const admin = root + "/admin?edit=" + agent;
+      if (!installed) {
+        const pending = await (await mf.dispatchFetch(admin, { headers: { cookie } })).text();
+        assert.match(pending, /Sprawdź dostęp i aktywuj/);
+        assert.doesNotMatch(pending, /Utwórz zaproszenie|Instalacja GitHub #/);
+        installed = true;
+        const activation = new URLSearchParams(form);
+        activation.set("revision", "1");
+        const saved = await mf.dispatchFetch(admin, {
+          method: "POST",
+          redirect: "manual",
+          headers: { origin: root, "Content-Type": "application/x-www-form-urlencoded", cookie },
+          body: activation.toString(),
+        });
+        assert.equal(saved.status, 303);
+      }
       const page = await mf.dispatchFetch(admin, { headers: { cookie } });
       assert.equal(page.status, 200);
       assert.ok((await page.text()).includes("Instalacja GitHub #42"));
@@ -462,12 +480,12 @@ for (const [agent, policy] of [
       assert.ok(html.includes("Pisz krótko."));
       assert.doesNotMatch(html, /<select|name="senders"|name="active"|name="policy"|name="invite"/);
       assert.equal((await read(admin)).status, 403);
-      assert.equal(
-        (await update(preferences, "instructions=test&revision=1&policy=review")).status,
-        403,
-      );
-      assert.equal((await update(preferences, "instructions=test&revision=1")).status, 303);
-      assert.equal((await update(preferences, "instructions=test&revision=1")).status, 400);
+      const revision = Number(/name="revision" value="(\d+)"/.exec(html)?.[1]);
+      assert.equal(revision, agent === "new-inbox" ? 2 : 1);
+      const change = "instructions=test&revision=" + revision;
+      assert.equal((await update(preferences, change + "&policy=review")).status, 403);
+      assert.equal((await update(preferences, change)).status, 303);
+      assert.equal((await update(preferences, change)).status, 400);
       assert.equal((await read(root + "/sessions/" + agent)).status, 403);
       if (agent === "new-inbox") {
         const extra = new URLSearchParams(form);
@@ -494,7 +512,7 @@ for (const [agent, policy] of [
       }
       const paused = new URLSearchParams(form);
       paused.delete("active");
-      paused.set("revision", "2");
+      paused.set("revision", String(revision + 1));
       const save = await mf.dispatchFetch(admin, {
         method: "POST",
         redirect: "manual",
