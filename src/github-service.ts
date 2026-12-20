@@ -4,7 +4,7 @@ import { installationFor, issue, type Credentials } from "./github-app.ts";
 import { directory, enrollment, type Inbox, type Enrollment } from "./inboxes.ts";
 import { selectedRepository } from "./repositories.ts";
 
-export class Directory extends DurableObject<Credentials> {
+export class Directory<Env extends Credentials = Credentials> extends DurableObject<Env> {
   private readonly records = directory(this.ctx.storage.kv);
   async list() {
     return this.records.list();
