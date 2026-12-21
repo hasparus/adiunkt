@@ -15,7 +15,7 @@ import { loginPage } from "./auth.ts";
 import { validEmoji } from "./avatar.ts";
 import { board, event, type Stage } from "./board.ts";
 import { reserveBrowser } from "./browser-budget.ts";
-import { askUser, failure, lowercase } from "./conversation.ts";
+import { askUser, failure, lowercase, modelReply } from "./conversation.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
 import { budget } from "./deepseek.ts";
 import { previewTool, type PreviewEnv } from "./dev-server.ts";
@@ -214,7 +214,7 @@ class Adiunkt extends DurableObject<Env> {
             usage: costs,
           });
       }
-      const output = z.looseObject({}).parse(JSON.parse(response));
+      const output = modelReply(response);
       if (base && !askUser.safeParse(output).success) {
         const plan = answer.parse(output);
         const files = new Set(this.ctx.storage.kv.get<string[]>("read:" + session.id));
