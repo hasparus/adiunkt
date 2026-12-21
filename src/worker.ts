@@ -15,7 +15,8 @@ import { loginPage } from "./auth.ts";
 import { validEmoji } from "./avatar.ts";
 import { board, event, type Stage } from "./board.ts";
 import { reserveBrowser } from "./browser-budget.ts";
-import { askUser, failure, lowercase, modelReply } from "./conversation.ts";
+import { snapshot } from "./checkpoint.ts";
+import { askUser, failure, lowercase, modelReply, outgoing } from "./conversation.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
 import { budget } from "./deepseek.ts";
 import { previewTool, type PreviewEnv } from "./dev-server.ts";
@@ -25,13 +26,13 @@ import { journal } from "./journal.ts";
 import { attachments, contentType, type Media } from "./media.ts";
 import { meter, usage, addUsage } from "./meter.ts";
 import { enabled, inference } from "./model.ts";
-import { answer, receive, type Job } from "./project.ts";
+import { validateEdits, receive, type Job } from "./project.ts";
 import { preamble } from "./prompts.ts";
-import { renderReview as renderPage } from "./review.ts";
+import { renderReview as renderPage } from "./review.tsx";
 import { picture } from "./shots.ts";
 import { tools } from "./tools.ts";
 import { inspectReview, type CheckInput } from "./verification.ts";
-import { Workflow, browserLimitMessage } from "./workflow.ts";
+import { Workflow, blockedMessage } from "./workflow.ts";
 
 const deny = () => new Response("Odmowa dostępu", { status: 403 });
 type Message = (Job | Notice) & { inbox?: string };
@@ -151,7 +152,20 @@ class Adiunkt extends DurableObject<Env> {
       maxTurns: 25,
     },
     harness: async ({ storage, context, instrument }) => {
-      const registry = tools(this.ctx.storage, {
+      const registry = tools({
+        session: async (id) => {
+          const values = await this.ctx.storage.get<string>(["snapshot:" + id, "scope:" + id]);
+          const base = values.get("snapshot:" + id);
+          const scope = values.get("scope:" + id);
+          if (!base || !scope) throw new Error("Missing session");
+          return { base, scope };
+        },
+        question: (id, request) => this.ctx.storage.kv.put("ask:" + id, request),
+        opened: (id, path) => {
+          const key = "read:" + id;
+          const files = this.ctx.storage.kv.get<string[]>(key) ?? [];
+          if (!files.includes(path)) this.ctx.storage.kv.put(key, [...files, path]);
+        },
         task: () => this.current.getStore(),
         record: this.history.record,
         read: this.git.read,
@@ -216,12 +230,10 @@ class Adiunkt extends DurableObject<Env> {
       }
       const output = modelReply(response);
       if (base && !askUser.safeParse(output).success) {
-        const plan = answer.parse(output);
-        const files = new Set(this.ctx.storage.kv.get<string[]>("read:" + session.id));
-        for (const change of plan.changes) {
-          if (change.before !== null && !files.has(change.path)) throw new Error("Unread file");
-          files.add(change.path);
-        }
+        const plan = validateEdits(
+          output,
+          new Set(this.ctx.storage.kv.get<string[]>("read:" + session.id)),
+        );
         if (scope && this.local && (plan.changes.length > 0 || plan.attachments?.length))
           await this.env.DevServer.getByName(scope).confirm(
             base,
@@ -272,8 +284,16 @@ class Adiunkt extends DurableObject<Env> {
       origin: this.env.ORIGIN,
       ask: async (input, scope) => this.prompt(input, [], scope),
       local: this.local,
-      inspect: async (r) =>
-        inspectReview(
+      inspect: async (r) => {
+        this.history.record(r.id, {
+          kind: "checkpoint",
+          version: 1,
+          review: snapshot(r),
+          repository: this.profile.repository,
+          local: this.local,
+          prOnly: this.prOnly,
+        });
+        const result = await inspectReview(
           r,
           this.git,
           this.env,
@@ -291,7 +311,15 @@ class Adiunkt extends DurableObject<Env> {
             );
           },
           this.prOnly,
-        ),
+        );
+        this.history.record(r.id, {
+          kind: "verification",
+          head: r.head,
+          attempt: r.attempt,
+          result,
+        });
+        return result;
+      },
     }));
   }
   private async processJob(job: Job) {
@@ -430,7 +458,12 @@ class Adiunkt extends DurableObject<Env> {
     if (response.waiting || response.failed)
       this.ctx.storage.kv.put("result:" + job.id, response.waiting ? "waiting" : "failed");
     const id = this.current.getStore();
-    if (id) this.history.record(id, { kind: "sent", text: lowercase(response.text), messageId });
+    if (id)
+      this.history.record(id, {
+        kind: "sent",
+        text: lowercase(outgoing(response.text)),
+        messageId,
+      });
     await this.ctx.storage.put(key, false);
     return true;
   }
@@ -530,9 +563,7 @@ class Adiunkt extends DurableObject<Env> {
         return await renderReview({
           working: true,
           subject: r.subject,
-          problem: r.browserLimit
-            ? browserLimitMessage
-            : (r.questions ?? r.blocker ?? "Nie udało się potwierdzić poprawności zmian."),
+          problem: blockedMessage(r),
         });
       if (r.stage === "approve" || r.stage === "reject")
         return await renderReview(r.stage === "approve" ? { merged: true } : { rejected: true });

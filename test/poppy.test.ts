@@ -6,7 +6,7 @@ import config from "../cloudflare.config.ts";
 import { github } from "../src/github.ts";
 import { inference } from "../src/model.ts";
 import { receive, applyChange, canPublish, allowedPath, answer } from "../src/project.ts";
-import { renderReview } from "../src/review.ts";
+import { renderReview } from "../src/review.tsx";
 
 const inbox = "poppy@example.org",
   sender = "irena@example.net";

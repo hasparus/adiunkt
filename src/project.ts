@@ -1,6 +1,8 @@
 import PostalMime, { addressParser } from "postal-mime";
 import { z } from "zod";
 
+import type { modelReply } from "./conversation.ts";
+
 import { digest } from "./auth.ts";
 import { incoming } from "./decisions.ts";
 import { attachment } from "./media.ts";
@@ -143,6 +145,15 @@ export const answer = z.strictObject({
   message: z.string().trim().min(1).max(4000),
   changes: edits,
 });
+export function validateEdits(output: ReturnType<typeof modelReply>, opened: Set<string>) {
+  const plan = answer.parse(output);
+  for (const change of plan.changes) {
+    if (change.before !== null && !opened.has(change.path)) throw new Error("Unread file");
+    opened.add(change.path);
+  }
+  return plan;
+}
+
 export type Change = z.infer<typeof answer>["changes"][number];
 export function sourcePath(path: string) {
   return (

@@ -1,8 +1,9 @@
 import type { Notice } from "./admin.ts";
+import type { Outcome } from "./checkpoint.ts";
 import type { github } from "./github.ts";
 
 import { random } from "./auth.ts";
-import { askUser, questions, retry } from "./conversation.ts";
+import { askUser, outgoing, questions, retry } from "./conversation.ts";
 import {
   interpretReply,
   type Interpret,
@@ -13,10 +14,10 @@ import {
 import { mediaFor } from "./media.ts";
 import { answer, type Job } from "./project.ts";
 import { canReview, resume, decisionEffect, activeGrant, type Grant } from "./review-policy.ts";
-import { authorized, inspectReview, type Review } from "./verification.ts";
+import { authorized, type Review } from "./verification.ts";
 
 type Pending = { id: string; head: string };
-type Service = {
+export type Service = {
   agent?: string;
   prOnly?: boolean;
   storage: {
@@ -32,7 +33,7 @@ type Service = {
   >;
   ask: Interpret;
   local?: boolean;
-  inspect: (r: Review) => ReturnType<typeof inspectReview>;
+  inspect: (r: Review) => Promise<Outcome>;
   origin: string;
   repository: string;
   admin: string;
@@ -53,6 +54,26 @@ const status = (decision: Decision) =>
     : "Odrzuciłam propozycję. Strona pozostaje bez zmian.";
 export const browserLimitMessage =
   "Wyczerpałam limit testów w przeglądarce. Zmiany są zapisane, ale nie zostały opublikowane.";
+const problems = {
+  checks: "nie przeszły testy lub wdrożenie podglądu.",
+  preview: "nie udało mi się sprawdzić wyglądu strony w podglądzie.",
+  administrator:
+    "do publikacji potrzebna jest decyzja administratora. nie ma jeszcze wyznaczonej osoby.",
+  verification: "nie udało mi się potwierdzić, że zmiany spełniają prośbę.",
+  timeout: "nie udało mi się dokończyć sprawdzania zmian w dostępnym czasie.",
+};
+export function blockedMessage(r: Review) {
+  if (r.questions) return r.questions;
+  if (r.browserLimit) return browserLimitMessage;
+  const issue = r.issue ?? (r.checksFailed ? "checks" : "verification");
+  return (
+    "zmiany są zapisane w propozycji #" +
+    r.number +
+    ". strona pozostaje bez zmian.\n\n" +
+    problems[issue] +
+    (issue === "administrator" ? "" : "\n\n" + retry)
+  );
+}
 const problem = "nie udało się zakończyć kontroli zmian przed upływem czasu.";
 const maxAttempts = 5;
 export class Workflow {
@@ -129,12 +150,21 @@ export class Workflow {
       const context = [current.context, mode === "repair" ? current.request : request]
         .filter(Boolean)
         .join("\n")
-        .slice(-16000);
+        .slice(-16_000);
       return this.block({ ...current, context, questions: text, token: random() });
     }
     const plan = answer.parse(output);
     const evidence = this.s.local ? { media: mediaFor(scope, plan.attachments) } : {};
     if (mode === "question" || plan.changes.length === 0) {
+      if (current && mode !== "question" && evidence.media?.items.length) {
+        if (snapshot.base !== current.head) throw new Error("PR changed");
+        const updated = { ...current, media: evidence.media };
+        if (mode === "repair") {
+          await this.save({ ...updated, attempt: current.attempt + 1 });
+          return "pending" as const;
+        }
+        return this.recheck(updated, job.id);
+      }
       if (current && mode !== "repair")
         await this.save({ ...current, context: (request + "\n" + plan.message).slice(0, 6000) });
       return { text: plan.message, ...evidence };
@@ -169,7 +199,7 @@ export class Workflow {
               .filter(Boolean)
               .join("\n")
               .slice(-16_000),
-      summary: plan.message,
+      summary: outgoing(plan.message, "przygotowałam propozycję zmian."),
       report: plan.report ?? "",
       route: plan.route ?? current?.route ?? "/",
       focus: plan.focus ?? "",
@@ -186,14 +216,7 @@ export class Workflow {
   private async stale(r: Review) {
     if (r.stage === "ready") return this.report(r, "aktualna propozycja:\n\n");
     if (r.stage === "blocked") {
-      const reason = r.browserLimit
-        ? browserLimitMessage
-        : (r.blocker ?? (r.checksFailed ? "nie przeszły testy lub wdrożenie podglądu." : problem));
-      return this.report(
-        r,
-        r.questions ?? reason + "\n\nzmiany nie zostały opublikowane. " + retry,
-        true,
-      );
+      return this.report(r, blockedMessage(r), true);
     }
     return { text: "Sprawdź stan zmian: " + this.link(r.id) };
   }
@@ -288,7 +311,7 @@ export class Workflow {
         const r = await this.get(pending.id);
         if (r?.sender !== job.sender) return { text: problem };
         if (r.head === pending.head && r.stage === "testing")
-          return await this.block({ ...r, blocker: reason ?? r.blocker ?? problem });
+          return await this.block({ ...r, issue: r.issue ?? "timeout" });
         if (r.head === pending.head && r.stage === "publishing") {
           await this.save({ ...r, stage: "blocked" });
           return {
@@ -328,9 +351,10 @@ export class Workflow {
       if (check.status === "budget") return this.block({ ...r, browserLimit: true });
       if (check.status === "repair") {
         const blocker =
-          ("reason" in check ? check.reason : check.feedback).trim().slice(0, 500) ||
+          (check.reason ?? check.feedback).trim().slice(0, 500) ||
           "podgląd nie potwierdził oczekiwanego efektu.";
         r.blocker = blocker;
+        r.issue = check.checksFailed ? "checks" : check.preview ? "preview" : "verification";
         await this.save(r);
         if (r.attempt < maxAttempts) {
           const next = await this.plan(job, {
@@ -343,7 +367,7 @@ export class Workflow {
           await this.save({ ...r, attempt: r.attempt + 1, blocker });
           return "pending" as const;
         }
-        return this.block("checksFailed" in check ? { ...r, checksFailed: true } : r);
+        return this.block(r);
       }
       r = { ...r, stage: "ready" };
       if (this.s.prOnly) {
@@ -356,7 +380,7 @@ export class Workflow {
         if (!this.s.admin)
           return this.block({
             ...r,
-            blocker: check.reason + " brakuje administratora, który może zatwierdzić tę zmianę.",
+            issue: "administrator",
           });
         r.escalation = { requester: r.sender, reason: check.reason };
         if (r.grant) r.summary += "\n\nWarunki publikacji do sprawdzenia: " + r.grant.conditions;
@@ -440,6 +464,8 @@ export class Workflow {
     const again: Review = { ...r, stage: "testing", attempt: 1, token: random() };
     delete again.browserLimit;
     delete again.blocker;
+    delete again.issue;
+    delete again.questions;
     delete again.checksFailed;
     delete again.grant;
     await this.s.storage.save(again, message);

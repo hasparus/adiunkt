@@ -5,8 +5,10 @@
   "description": "Email agents for repository tasks",
   "type": "module",
   "scripts": {
-    "test": "node --test --test-isolation=none test/*.test.ts",
-    "test:browser": "node --test test/review.browser.ts",
+    "trace": "node --env-file-if-exists=.dev.vars src/replay/cli.ts",
+    "test": "node --import tsx --test --test-isolation=none test/*.test.ts",
+    "test:live": "node --env-file-if-exists=.dev.vars --import tsx --test-name-pattern=DeepSeek test/mail.test.ts --live",
+    "test:browser": "node --import tsx --test test/review.browser.ts",
     "verify": "tla test/approval.tla.ts && tla test/delivery.tla.ts && tla test/inference.tla.ts && tla test/window.tla.ts",
     "check": "nub run typecheck && nub run lint && nub run doctor && nub run format:check && nub run test && nub run verify && nub run build",
     "build": "cf build --mode github && cf build",
@@ -61,6 +63,7 @@
     "tailwindcss": "4",
     "tla": "0.0.22",
     "tsrs": "0.25.0-ts7.1.0-beta",
+    "tsx": "^4.23.16",
     "typescript": "^5.9.3",
     "wrangler": "^4.176.0"
   },

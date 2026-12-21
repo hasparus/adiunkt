@@ -4,8 +4,8 @@ import type { Review } from "./verification.ts";
 
 import { digest, random } from "./auth.ts";
 import { defaultAvatar, validEmoji, mailbox } from "./avatar.ts";
-import { boardPage } from "./board-page.ts";
-import { lowercase } from "./conversation.ts";
+import { boardPage } from "./board-page.tsx";
+import { lowercase, outgoing } from "./conversation.ts";
 import { replyAddress } from "./decisions.ts";
 import { addUsage, usage, type Usage } from "./meter.ts";
 import { threads, destinations, redactAccess } from "./thread.ts";
@@ -123,7 +123,7 @@ export function board(
     resume = false,
   ) {
     const group = Boolean(job.cc?.length);
-    const body = lowercase(group ? redactAccess(text) : text);
+    const body = lowercase(outgoing(group ? redactAccess(text) : text));
     const result = await env.EMAIL.send({
       from: mailbox(agent, env.INBOX, avatar()),
       ...destinations(job),

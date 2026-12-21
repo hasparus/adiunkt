@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { attachments, mediaFor } from "../src/media.ts";
 import { archive, inspection, overlay, readCapture, verifyCaptures } from "../src/preview.ts";
-import { renderReview } from "../src/review.ts";
+import { renderReview } from "../src/review.tsx";
 
 const base = "d".repeat(40);
 const path = "src/style.css";
@@ -142,7 +142,7 @@ test("an approved review layout works with zero, one or several files and escape
     [item, clip, { id: "2.jpg", label: '"><script>bad</script>' }],
   ]) {
     const page = await (await renderReview({ ...state, media })).text();
-    assert.match(page, /name="choice" value="approve"/);
+    assert.match(page, /<button(?=[^>]*name="choice")(?=[^>]*value="approve")/);
     assert.doesNotMatch(page, /\/before\?|\/after\?|<script>bad|aria-label="Podgląd"/);
     assert.equal(page.includes("<video"), media.includes(clip));
     assert.equal(page.includes("<figure"), media.includes(item));

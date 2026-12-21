@@ -32,6 +32,7 @@ export type Review = {
   browserLimit?: boolean;
   checksFailed?: boolean;
   blocker?: string;
+  issue?: "verification" | "checks" | "administrator" | "preview" | "timeout";
   questions?: string;
   stage: Stage;
 };
@@ -61,6 +62,13 @@ function pageFailure(
   if (!page.text.trim()) return "w podglądzie nie ma widocznej treści.";
   return "strona jest o " + (page.width - width) + " px za szeroka dla ekranu " + width + " px.";
 }
+export const assessment = z.strictObject({
+  pass: z.boolean(),
+  impact,
+  feedback: z.string().max(2500),
+  missingPreview: z.boolean().optional(),
+});
+
 export async function inspectReview(
   r: Review,
   git: Git,
@@ -78,89 +86,118 @@ export async function inspectReview(
       feedback: [checks.failure, failedChecks.feedback, checks.details].join("\n"),
     };
   if (!checks.ready && !(prOnly && checks.noChecks)) return { status: "pending" } as const;
-  const assessment = z.strictObject({ pass: z.boolean(), impact, feedback: z.string().max(2500) });
-  let verdict: z.infer<typeof assessment>;
+
   const origin = !r.media && checks.preview ? await git.deploymentUrl(r.base, "production") : null;
   if (r.media || !origin || !checks.preview) {
-    r.media ??= { scope: r.id, items: [] };
-    const diff = await git.diff(r.base, r.head);
-    const images = (await evidence?.(r.media)) ?? [];
-    verdict = assessment.parse(
-      await audit(
-        {
-          mode: "audit",
-          request: r.request,
-          summary: r.summary,
-          diff,
-          before: {},
-          after: { attachments: r.media.items },
-        },
-        ...images,
-      ),
-    );
-    if (!verdict.pass) return { status: "repair", feedback: verdict.feedback } as const;
-  } else {
-    const pair = await capturePair(env.BROWSER, origin, checks.preview, r.route, r.focus, reserve);
-    if (!pair) return { status: "budget" } as const;
-    const { before, after, wide } = pair;
-    if (
-      [before.metrics, after.metrics, wide.metrics].some(
-        ({ status }) => status === 401 || status === 403 || status === 429 || status >= 500,
-      ) ||
-      before.metrics.redirected
-    )
-      return { status: "pending" } as const;
-    verdict = assessment.parse(
-      await audit(
-        {
-          mode: "audit",
-          request: r.request,
-          summary: r.summary,
-          diff: await git.diff(r.base, r.head).catch(() => null),
-          before: before.metrics,
-          after: { ...after.metrics, desktop: wide.metrics },
-        },
-        before.jpeg,
-        after.jpeg,
-        wide.jpeg,
-      ),
-    );
-    if (
-      after.metrics.brokenImages > 0 ||
-      wide.metrics.brokenImages > 0 ||
-      !passed(after.metrics, verdict.pass, undefined, before.metrics) ||
-      !passed(wide.metrics, true, desktop)
-    )
-      return {
-        status: "repair",
-        reason:
-          after.metrics.brokenImages > 0 || !passed(after.metrics, true, undefined, before.metrics)
-            ? pageFailure(after.metrics, 390)
-            : wide.metrics.brokenImages > 0 || !passed(wide.metrics, true, desktop)
-              ? pageFailure(wide.metrics, 1280)
-              : verdict.feedback,
-        feedback:
-          verdict.feedback +
-          " " +
-          JSON.stringify({
-            mobile390: after.metrics,
-            originalWidth: before.metrics.width,
-            desktop1280: wide.metrics,
-          }),
-      } as const;
-    await Promise.all(
-      (["before", "after"] as const).map(async (side) =>
-        env.SHOTS.put(
-          shotKey(r.head, side),
-          Uint8Array.from(
-            atob(side === "before" ? before.jpeg : after.jpeg),
-            (c) => c.codePointAt(0) ?? 0,
-          ),
+    return inspectEvidence(r, git, audit, evidence, prOnly, checks.noChecks);
+  }
+
+  const pair = await capturePair(env.BROWSER, origin, checks.preview, r.route, r.focus, reserve);
+  if (!pair) return { status: "budget" } as const;
+  const { before, after, wide } = pair;
+  if (
+    [before.metrics, after.metrics, wide.metrics].some(
+      ({ status }) => status === 401 || status === 403 || status === 429 || status >= 500,
+    ) ||
+    before.metrics.redirected
+  )
+    return { status: "pending" } as const;
+  const verdict = assessment.parse(
+    await audit(
+      {
+        mode: "audit",
+        request: r.request,
+        summary: r.summary,
+        diff: await git.diff(r.base, r.head).catch(() => null),
+        before: before.metrics,
+        after: { ...after.metrics, desktop: wide.metrics },
+      },
+      before.jpeg,
+      after.jpeg,
+      wide.jpeg,
+    ),
+  );
+  if (
+    after.metrics.brokenImages > 0 ||
+    wide.metrics.brokenImages > 0 ||
+    !passed(after.metrics, verdict.pass, undefined, before.metrics) ||
+    !passed(wide.metrics, true, desktop)
+  )
+    return {
+      status: "repair",
+      preview: true,
+      reason:
+        after.metrics.brokenImages > 0 || !passed(after.metrics, true, undefined, before.metrics)
+          ? pageFailure(after.metrics, 390)
+          : wide.metrics.brokenImages > 0 || !passed(wide.metrics, true, desktop)
+            ? pageFailure(wide.metrics, 1280)
+            : verdict.feedback,
+      feedback:
+        verdict.feedback +
+        " " +
+        JSON.stringify({
+          mobile390: after.metrics,
+          originalWidth: before.metrics.width,
+          desktop1280: wide.metrics,
+        }),
+    } as const;
+  await Promise.all(
+    (["before", "after"] as const).map(async (side) =>
+      env.SHOTS.put(
+        shotKey(r.head, side),
+        Uint8Array.from(
+          atob(side === "before" ? before.jpeg : after.jpeg),
+          (c) => c.codePointAt(0) ?? 0,
         ),
       ),
-    );
-  }
-  if (prOnly) return { status: "passed", reason: undefined, noChecks: checks.noChecks } as const;
+    ),
+  );
+
+  return passedReview(r, git, verdict, prOnly, checks.noChecks);
+}
+
+export async function inspectEvidence(
+  r: Review,
+  git: Pick<Git, "read" | "diff">,
+  audit: Audit,
+  evidence: ((media: Media) => Promise<string[]>) | undefined,
+  prOnly: boolean,
+  noChecks: boolean,
+) {
+  r.media ??= { scope: r.id, items: [] };
+  const diff = await git.diff(r.base, r.head);
+  const images = (await evidence?.(r.media)) ?? [];
+  const verdict = assessment.parse(
+    await audit(
+      {
+        mode: "audit",
+        request: r.request,
+        summary: r.summary,
+        diff,
+        before: {},
+        after: { attachments: r.media.items },
+      },
+      ...images,
+    ),
+  );
+  if (!verdict.pass)
+    return {
+      status: "repair",
+      feedback: verdict.feedback,
+      ...(verdict.missingPreview && { preview: true as const }),
+    } as const;
+
+  return passedReview(r, git, verdict, prOnly, noChecks);
+}
+
+async function passedReview(
+  r: Review,
+  git: Pick<Git, "read">,
+  verdict: z.infer<typeof assessment>,
+  prOnly: boolean,
+  noChecks: boolean,
+) {
+  if (prOnly) return { status: "passed", reason: undefined, noChecks } as const;
   const beforeCatalog = await git.read(r.base, "src/data/products.ts");
   if (!beforeCatalog)
     return {

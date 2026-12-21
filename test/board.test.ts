@@ -270,3 +270,12 @@ test("thread history requires prior participation and grants no review authority
   await tasks.accept({ ...reply, id: "c".repeat(64), sender: "three@example.org" });
   assert.equal(jobs.at(-1)?.context, undefined);
 });
+
+test("the mail boundary discards internal notes in both message formats", async () => {
+  for (const body of ["<think>private</think>", "test feedback: private", "harness: private"]) {
+    const { tasks, mails } = fixture();
+    await tasks.send(job, "Re: zadanie", body);
+    assert.doesNotMatch(JSON.stringify(mails), /private|<think>|test feedback|harness/);
+    assert.match(mails[0]?.text ?? "", /ponów/);
+  }
+});
