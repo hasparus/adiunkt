@@ -7,6 +7,7 @@ import { answer } from "../project.ts";
 export const eventSchema = z.looseObject({ kind: z.string() });
 const record = z.object({
   seq: z.int().positive(),
+  at: z.int().optional(),
   task: z.string().min(1),
   event: eventSchema,
 });

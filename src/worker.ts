@@ -29,6 +29,7 @@ import { enabled, inference } from "./model.ts";
 import { confirmCaptures } from "./preview.ts";
 import { validateEdits, receive, type Job } from "./project.ts";
 import { preamble } from "./prompts.ts";
+import { debuggerPage } from "./replay/dashboard.tsx";
 import { renderReview as renderPage } from "./review.tsx";
 import { picture } from "./shots.ts";
 import { tools } from "./tools.ts";
@@ -475,6 +476,12 @@ class Adiunkt extends DurableObject<Env> {
     const { env } = this;
     const url = new URL(req.url);
     const admin = Boolean(this.admin && user === this.admin);
+    if (url.pathname === "/traces/" + this.agent) {
+      if (req.method !== "GET") return deny();
+      if (!viewer) return loginPage(false, this.agent);
+      if (!admin) return deny();
+      return debuggerPage(url, this.agent, viewer.names, this.tasks.cards(), this.history);
+    }
     if (url.pathname === "/sessions/" + this.agent)
       return admin && req.method === "GET" ? this.history.read(this.agent, url) : deny();
     if (url.pathname === "/avatar/" + this.agent) {
@@ -659,7 +666,7 @@ const handler = {
     if (identity instanceof Response) return identity;
     if (url.pathname === "/" && !url.search && !identity) return loginPage(false);
     const slug =
-      /^\/(?:sessions|tasks|avatar)\/([^/]+)$/.exec(url.pathname)?.[1] ??
+      /^\/(?:sessions|traces|tasks|avatar)\/([^/]+)$/.exec(url.pathname)?.[1] ??
       url.searchParams.get("inbox") ??
       undefined;
     if (slug !== undefined && !name.safeParse(slug).success) return deny();

@@ -508,6 +508,25 @@ for (const [agent, policy] of paid ? smoke : scripted)
       const recordedTask = segment(reply);
       const checkpoint = recordedTask.points[0]?.seq;
       assert.ok(checkpoint);
+      const dashboard = root + "/traces/" + agent;
+      assert.equal((await read(dashboard)).status, 403);
+      const task = dashboard + "?task=" + id;
+      const beforeReplay = [...events];
+      const debug = await read(task, cookie);
+      assert.equal(debug.status, 200);
+      assert.match(debug.headers.get("Cache-Control") ?? "", /no-store/);
+      const htmlTrace = await debug.text();
+      assert.match(htmlTrace, /Wiadomość 2/);
+      assert.ok(htmlTrace.includes("Od weryfikacji #" + checkpoint));
+      assert.equal((await read(task + "&from=999999", cookie)).status, 400);
+      for (const from of ["email", checkpoint]) {
+        const response = await read(task + "&from=" + from, cookie);
+        assert.equal(response.status, 200);
+        assert.match(await response.text(), /Identyczna odpowiedź/);
+      }
+      assert.deepEqual(events, beforeReplay);
+      const unchanged = await read(root + "/sessions/" + agent + "?task=" + id, cookie);
+      assert.deepEqual(thread([sessionPage.parse(await unchanged.json())]), messages);
       for (const seq of [undefined, checkpoint]) {
         const replay = await Effect.runPromise(
           run(recordedTask, seq).pipe(Effect.provide(recorded(recordedTask, seq))),

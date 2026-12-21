@@ -4,7 +4,7 @@ import type { Agent, Card, Stage } from "./board.ts";
 
 import { defaultAvatar } from "./avatar.ts";
 
-const labels: Record<Stage, string> = {
+export const labels: Record<Stage, string> = {
   waiting: "Czekam na odpowiedź",
   queued: "W kolejce",
   working: "Pracuję",

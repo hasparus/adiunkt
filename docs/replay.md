@@ -1,6 +1,16 @@
 # Task replay
 
-Download one task from `/sessions/{agent}?task={id}` as an administrator. Supply all pages in order.
+Open **Przebiegi** in the admin inbox settings. Choose a task and a message, then replay
+from that message or a verification checkpoint. The comparison uses recorded calls and
+cannot send mail, change GitHub or run paid inference.
+
+Counts use each task’s latest status across the selected inbox. Completed tasks include
+replies, PRs and publications. Errors during a task appear in the timeline, even after a
+successful retry. Check the reply itself for correctness.
+
+## Local replay
+
+Download one task from `/sessions/{agent}?task={id}` as an administrator. Supply all pages in order. For traces longer than five pages, follow each export’s `next` cursor with `&after={next}` until it is null and use the CLI.
 Keep exports, output and screenshots private. They can contain source code and email.
 
 ```sh

@@ -324,5 +324,8 @@ export function board(
       choices,
     );
   }
-  return { send, mail, accept, acknowledge, update, page, avatar };
+  function cards() {
+    return Array.from(kv.list<Card>({ prefix: "board:" }), ([, card]) => card);
+  }
+  return { send, mail, accept, acknowledge, update, page, avatar, cards };
 }

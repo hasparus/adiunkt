@@ -21,6 +21,7 @@
     "src/**/*.ts",
     "src/review.tsx",
     "src/board-page.tsx",
+    "src/replay/dashboard.tsx",
     "src/markdown.tsx",
     "test/*.ts"
   ]
