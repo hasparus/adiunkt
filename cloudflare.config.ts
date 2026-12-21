@@ -1,14 +1,18 @@
 import { bindings, defineConfig, defineContainer, exports, triggers } from "cf/config";
 
+export const runtime = {
+  compatibilityDate: "2026-04-01",
+  compatibilityFlags: ["nodejs_compat", "fetch_redirect_error"],
+};
+
 const common = {
+  ...runtime,
   observability: {
     enabled: true,
     redactQueryString: true,
     logs: { enabled: true, invocationLogs: false },
     traces: { enabled: true, headSamplingRate: 1 },
   },
-  compatibilityDate: "2026-04-01",
-  compatibilityFlags: ["nodejs_compat"],
   workersDev: false,
   previewUrls: false,
 };

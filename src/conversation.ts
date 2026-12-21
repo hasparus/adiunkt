@@ -1,5 +1,10 @@
 import { z } from "zod";
 
+export function modelReply(text: string) {
+  const block = /^```json\r?\n([\s\S]*)\r?\n```$/i.exec(text.trim());
+  return z.looseObject({}).parse(JSON.parse(block?.[1] ?? text));
+}
+
 export const askUser = z.strictObject({
   ask_user: z.array(z.string().trim().min(1).max(500)).min(1).max(6),
 });

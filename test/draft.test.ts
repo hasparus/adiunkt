@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { modelReply } from "../src/conversation.ts";
 import { github } from "../src/github.ts";
 import { sourcePath, allowedPath } from "../src/project.ts";
 
@@ -50,4 +51,19 @@ test("assistant retries use the agent branch and recover the same pull request",
     return Response.json({ sha: head, tree: { sha: next }, parents: [{ sha: base }] });
   });
   assert.deepEqual(await client.propose(job.id, base, tree, [change]), { number: 42, head });
+});
+
+test("a model reply must be one JSON object, optionally wrapped in a single JSON fence", () => {
+  const result = { message: "ok", changes: [] };
+  const raw = JSON.stringify(result);
+  const wrapped = "```json\n" + raw + "\n```";
+  assert.deepEqual(modelReply(raw), result);
+  assert.deepEqual(modelReply(wrapped), result);
+  for (const invalid of [
+    "[]",
+    "explanation " + wrapped,
+    wrapped + "\n" + wrapped,
+    wrapped + " extra",
+  ])
+    assert.throws(() => modelReply(invalid));
 });

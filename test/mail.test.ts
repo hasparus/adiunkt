@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import type { Change } from "../src/project.ts";
 
+import { runtime as workerRuntime } from "../cloudflare.config.ts";
 import { digest } from "../src/auth.ts";
 
 const sender = "editor@example.org";
@@ -178,8 +179,7 @@ async function runtime(handler: (request: Request) => Promise<Response>, seed = 
       {
         config: {
           name: "mail",
-          compatibilityDate: "2026-04-01",
-          compatibilityFlags: ["nodejs_compat"],
+          ...workerRuntime,
           manifest: {
             mainModule: "worker.mjs",
             modules: { "worker.mjs": { type: "esm", contents: script } },
@@ -228,6 +228,27 @@ async function runtime(handler: (request: Request) => Promise<Response>, seed = 
     ],
   });
 }
+
+test("the production Workers runtime downloads preview files and rejects unexpected redirects", async (t) => {
+  let redirect = false;
+  const calls: string[] = [];
+  const mf = await runtime(async (req) => {
+    const host = new URL(req.url).hostname;
+    calls.push(host);
+    if (host === "api.github.com")
+      return Response.redirect("https://codeload.github.com/owner/website/tar.gz/" + base, 302);
+    if (redirect) return Response.redirect("https://unexpected.example.org", 302);
+    return new Response("contents");
+  });
+  t.after(async () => mf.dispose());
+  for (const route of ["/archive", "/package"]) {
+    redirect = false;
+    assert.equal(await (await mf.dispatchFetch(root + route)).text(), "contents");
+    redirect = true;
+    assert.equal((await mf.dispatchFetch(root + route)).status, 502);
+  }
+  assert.ok(!calls.includes("unexpected.example.org"));
+});
 
 for (const [agent, policy] of [
   ["poppy", "review"],
