@@ -29,9 +29,9 @@ export class Poppy extends Agent {
     void ctx.blockConcurrencyWhile(async () => {
       ctx.storage.kv.put("device:admin", { email: env.ADMIN_EMAIL, expires: 1 });
       ctx.storage.kv.put("used:admin", true);
-      ctx.storage.kv.put("device:editor", { email: "editor@example.org", expires: 1 });
+      ctx.storage.kv.put("device:editor", { email: "editor@mail.example.org", expires: 1 });
       ctx.storage.kv.put("used:editor", true);
-      ctx.storage.kv.put("editor-key", { email: "editor@example.org", invite: "editor" });
+      ctx.storage.kv.put("editor-key", { email: "editor@mail.example.org", invite: "editor" });
       ctx.storage.kv.put("session:" + (await digest("b".repeat(48))), {
         expires: Date.now() + 60_000,
         key: "editor-key",

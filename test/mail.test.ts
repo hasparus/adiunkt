@@ -14,7 +14,7 @@ import { digest } from "../src/auth.ts";
 import { run, recorded } from "../src/replay/runner.ts";
 import { page as sessionPage, segment, thread } from "../src/replay/trace.ts";
 
-const sender = "editor@example.org";
+const sender = "editor@mail.example.org";
 const key = generateKeyPairSync("rsa", { modulusLength: 2048 })
   .privateKey.export({ format: "pem", type: "pkcs1" })
   .toString();
@@ -410,20 +410,20 @@ for (const [agent, policy] of paid ? smoke : scripted)
       assert.equal(invitation.status, 200);
       assert.match(await invitation.text(), /enroll#[a-f0-9]{48}/);
       async function send(id: string, body: string, headers: string[] = [], recipient = inbox) {
+        const from = policy === "pull-request" ? "b1test@cf-bounce.mail.example.org" : sender;
         const raw = [
           "From: " + sender,
           "To: " + recipient,
           "Message-ID: <" + id + "@example.org>",
-          "Authentication-Results: mx.cloudflare.net; dkim=pass; dmarc=pass",
+          "Authentication-Results: mx.cloudflare.net; dkim=pass header.d=mail.example.org; dmarc=pass header.from=mail.example.org; spf=pass smtp.mailfrom=" +
+            from,
           "Subject: sharing",
           ...headers,
           "",
           body,
         ].join("\r\n");
         const response = await mf.dispatchFetch(
-          root +
-            "/cdn-cgi/local/email?" +
-            new URLSearchParams({ from: sender, to: recipient }).toString(),
+          root + "/cdn-cgi/local/email?" + new URLSearchParams({ from, to: recipient }).toString(),
           { method: "POST", body: raw },
         );
         assert.equal(response.status, 200, await response.text());
