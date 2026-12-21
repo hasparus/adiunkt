@@ -15,7 +15,6 @@ type Project = {
   record: (id: string, event: Entry) => void;
   local: boolean;
   preview: (scope: string) => Inspect;
-  instructions: string;
 };
 
 function category(error: unknown) {
@@ -71,6 +70,7 @@ export function tools(project: Project) {
   const inspect: ToolRegistration<typeof options> = {
     name: "inspect",
     description: tooling,
+    executionMode: "sequential",
     parameters: options,
     replay: "safe",
     execute: async (input, { conversationId }) => {
@@ -129,13 +129,6 @@ export function tools(project: Project) {
   registry.install({
     name: "adiunkt",
     tools: project.local ? [read, inspect, ask] : [read, ask],
-    sections: [
-      {
-        key: "preamble",
-        tag: false,
-        render: () => project.instructions,
-      },
-    ],
   });
   return registry;
 }

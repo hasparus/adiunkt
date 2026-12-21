@@ -1,9 +1,23 @@
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { Harness, MemoryStorage } from "@earendil-works/pi-durable";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 
 import { attachments, mediaFor } from "../src/media.ts";
-import { archive, inspection, overlay, readCapture, verifyCaptures } from "../src/preview.ts";
+import { inference } from "../src/model.ts";
+import {
+  archive,
+  confirmCaptures,
+  overlayHash,
+  inspection,
+  overlay,
+  readCapture,
+  verifyCaptures,
+} from "../src/preview.ts";
+import { allowance } from "../src/replay/live.ts";
 import { renderReview } from "../src/review.tsx";
+import { tools } from "../src/tools.ts";
 
 const base = "d".repeat(40);
 const path = "src/style.css";
@@ -40,6 +54,66 @@ const result = {
   overflow: false,
 };
 
+test("Pi runs mobile and desktop inspections in one turn without sharing a busy browser", async (t) => {
+  const events: string[] = [];
+  const registry = tools({
+    local: true,
+    session: async () => ({ base, scope: job.id }),
+    task: () => job.id,
+    read: async () => assert.fail(),
+    opened: () => assert.fail(),
+    question: () => assert.fail(),
+    record: (_, event) => {
+      events.push(event.kind);
+    },
+    preview:
+      () =>
+      async (_, { width }) => {
+        events.push("start " + width);
+        await setImmediate();
+        return result;
+      },
+  });
+  const provider = inference(
+    { LIVE: "yes", BILLING: "deepseek", MODEL: "deepseek-flash", DEEPSEEK_API_KEY: "fake" },
+    allowance(500_000_000),
+  );
+  const calls = [390, 1280].map((width, index) => ({
+    index,
+    id: "call_" + index,
+    type: "function",
+    function: { name: "inspect", arguments: JSON.stringify({ width }) },
+  }));
+  let round = 0;
+  t.mock.method(globalThis, "fetch", async () => {
+    const first = round++ === 0;
+    const delta = first ? { tool_calls: calls } : { content: "done" };
+    const chunk = {
+      choices: [{ index: 0, delta, finish_reason: first ? "tool_calls" : "stop" }],
+      usage: { prompt_tokens: 100, completion_tokens: 10, prompt_cache_hit_tokens: 80 },
+    };
+    return new Response("data: " + JSON.stringify(chunk) + "\n\ndata: [DONE]\n\n", {
+      headers: { "content-type": "text/event-stream" },
+    });
+  });
+  const harness = await Harness.open(
+    new MemoryStorage(),
+    { models: provider.models, registry },
+    context,
+  );
+  t.after(async () => harness.close(context));
+  const { model } = provider;
+  const conversation = await harness.root(context, {
+    agent: { model: { provider: model.provider, modelId: model.id }, maxTurns: 2 },
+  });
+  const submission = await conversation.submit(
+    { type: "input", content: [{ type: "text", text: "Check both sizes" }] },
+    context,
+  );
+  assert.equal((await submission.wait(context)).status, "done");
+  assert.deepEqual(events, ["start 390", "inspect", "start 1280", "inspect"]);
+});
+
 test("a draft can inspect an edit, receive pixels and measurements, and send only a recording", async () => {
   assert.deepEqual(await overlay(git, base, inspection.parse({ changes: [edit] })), {
     [path]: "a { padding: 4px }",
@@ -57,6 +131,20 @@ test("a draft can inspect an edit, receive pixels and measurements, and send onl
 test("questions and nonvisual edits can skip the browser", async () => {
   verifyCaptures([], base, "proposal", []);
   assert.deepEqual(await attachments(mediaFor(job.id), async () => assert.fail()), []);
+});
+
+test("a capture matches the resulting files even when the final edit includes more context", async () => {
+  const patch = await overlayHash(await overlay(git, base, { changes: [edit] }));
+  const history = [{ base, patch, healthy: true, files: [item.id] }];
+  const change = { path, before: "padding: 3px", after: "padding: 4px" };
+  await confirmCaptures(git, history, base, { changes: [change], attachments: [item] });
+  await assert.rejects(
+    confirmCaptures(git, history, base, {
+      changes: [{ ...change, after: "padding: 5px" }],
+      attachments: [item],
+    }),
+    /Inspect the final edits/,
+  );
 });
 
 test("a trial capture cannot describe a different draft or revision", () => {
