@@ -1,17 +1,15 @@
 import { DurableObject, WorkerEntrypoint } from "cloudflare:workers";
 
 import type { github } from "./github.ts";
-import type { Change } from "./project.ts";
 
 import { webSettings } from "../sandbox/protocol.ts";
-import { digest } from "./auth.ts";
 import { event } from "./board.ts";
 import { reserveContainer } from "./browser-budget.ts";
 import { startPreview, type CachedDependencies, type PreviewProject } from "./dependencies.ts";
 import {
   archive,
   readCapture,
-  verifyCaptures,
+  overlayHash,
   type Observation,
   overlay,
   type Inspection,
@@ -72,14 +70,8 @@ export class DevServer extends DurableObject<Omit<PreviewEnv, "REPOSITORY">> {
   override async alarm() {
     await this.ctx.storage.deleteAll();
   }
-  async confirm(base: string, changes: Change[], ids: string[]) {
-    const history = this.ctx.storage.kv.get<Observation[]>("history") ?? [];
-    verifyCaptures(
-      history,
-      base,
-      changes.length > 0 ? await digest(JSON.stringify(changes)) : null,
-      ids,
-    );
+  async observations() {
+    return this.ctx.storage.kv.get<Observation[]>("history") ?? [];
   }
   async encoded(id: string) {
     if (!/^[1-6]\.(jpg|webm)$/.test(id)) return null;
@@ -129,7 +121,7 @@ export class DevServer extends DurableObject<Omit<PreviewEnv, "REPOSITORY">> {
       const history = this.ctx.storage.kv.get<Observation[]>("history") ?? [];
       const record: Observation = {
         base,
-        patch: query.changes.length > 0 ? await digest(JSON.stringify(query.changes)) : null,
+        patch: await overlayHash(files),
         files: [],
         healthy: false,
       };

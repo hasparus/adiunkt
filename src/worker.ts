@@ -26,6 +26,7 @@ import { journal } from "./journal.ts";
 import { attachments, contentType, type Media } from "./media.ts";
 import { meter, usage, addUsage } from "./meter.ts";
 import { enabled, inference } from "./model.ts";
+import { confirmCaptures } from "./preview.ts";
 import { validateEdits, receive, type Job } from "./project.ts";
 import { preamble } from "./prompts.ts";
 import { renderReview as renderPage } from "./review.tsx";
@@ -86,9 +87,6 @@ class Adiunkt extends DurableObject<Env> {
   }
   private get allowed() {
     return senders(this.profile, this.env);
-  }
-  private instructions() {
-    return preamble(this.agent, this.profile.repository);
   }
   private readonly history = journal(this.ctx.storage.sql);
   private readonly current = new AsyncLocalStorage<string>();
@@ -178,7 +176,6 @@ class Adiunkt extends DurableObject<Env> {
             this.ctx.storage.kv,
             this.token,
           ),
-        instructions: this.instructions(),
       });
       return Harness.open(storage, instrument({ models: this.provider.models, registry }), context);
     },
@@ -191,9 +188,10 @@ class Adiunkt extends DurableObject<Env> {
       base && this.profile.instructions
         ? { ...input, preferences: this.profile.instructions }
         : input;
-    const session = await this.harness.sessions.create(
-      base ? {} : { agent: { tools: [], maxTurns: 1 } },
-    );
+    const system = preamble(this.agent, this.profile.repository, input.mode);
+    const session = await this.harness.sessions.create({
+      agent: { instructions: system, ...(!base && { tools: [], maxTurns: 1 }) },
+    });
     const key = "snapshot:" + session.id;
     if (base)
       await this.ctx.storage.put({ [key]: base, ["scope:" + session.id]: scope ?? session.id });
@@ -218,7 +216,7 @@ class Adiunkt extends DurableObject<Env> {
         if (id)
           this.history.record(id, {
             kind: "turn",
-            system: this.instructions(),
+            system,
             session: session.id,
             model: this.provider.model.id,
             input: JSON.stringify(payload),
@@ -235,10 +233,11 @@ class Adiunkt extends DurableObject<Env> {
           new Set(this.ctx.storage.kv.get<string[]>("read:" + session.id)),
         );
         if (scope && this.local && (plan.changes.length > 0 || plan.attachments?.length))
-          await this.env.DevServer.getByName(scope).confirm(
+          await confirmCaptures(
+            this.git,
+            await this.env.DevServer.getByName(scope).observations(),
             base,
-            plan.changes,
-            plan.attachments?.map((item) => item.id) ?? [],
+            plan,
           );
       }
       return output;

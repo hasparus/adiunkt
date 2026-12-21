@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { github } from "./github.ts";
 
 import { browserInput } from "../sandbox/protocol.ts";
+import { digest } from "./auth.ts";
 import { edits, applyChange, allowedPath } from "./project.ts";
 export const inspection = browserInput.extend({ changes: edits.default([]) });
 export type Inspection = z.infer<typeof inspection>;
@@ -29,7 +30,7 @@ export type Inspect = (base: string, query: Inspection) => Promise<Capture>;
 export async function overlay(
   git: Pick<ReturnType<typeof github>, "read">,
   base: string,
-  query: Inspection,
+  query: Pick<Inspection, "changes">,
 ) {
   const files = new Map<string, string | null>();
   const permits = allowedPath;
@@ -62,12 +63,31 @@ export async function archive(repository: string, base: string, token: string) {
   return response.body;
 }
 
+export async function overlayHash(files: Record<string, string | null>) {
+  const paths = Object.keys(files).sort();
+  if (paths.length === 0) return null;
+  return digest(JSON.stringify(paths.map((path) => [path, files[path]])));
+}
+
 export type Observation = {
   base: string;
   patch: string | null;
   files: string[];
   healthy: boolean;
 };
+export async function confirmCaptures(
+  git: Pick<ReturnType<typeof github>, "read">,
+  history: Observation[],
+  base: string,
+  plan: Pick<Inspection, "changes"> & { attachments?: { id: string }[] | undefined },
+) {
+  const patch =
+    plan.changes.length > 0 && history.some((entry) => entry.base === base)
+      ? await overlayHash(await overlay(git, base, plan))
+      : null;
+  verifyCaptures(history, base, patch, plan.attachments?.map((item) => item.id) ?? []);
+}
+
 export function verifyCaptures(
   history: Observation[],
   base: string,

@@ -463,6 +463,8 @@ for (const [agent, policy] of paid ? smoke : scripted)
       await wait(() => outbox.length === 2);
       assert.deepEqual(events, ["receipt", "deepseek", "reply"]);
       assert.match(inputs[0] ?? "", /ask_user/);
+      assert.match(inputs[0] ?? "", /pullRequest/);
+      assert.doesNotMatch(inputs[0] ?? "", /interpret:|permission:|audit:|verify:/);
       assert.match(outbox[0]?.text ?? "", /mam twoją wiadomość/);
       assert.ok(outbox[0]?.text.includes(agent + " · tablica zadań"));
       assert.match(outbox[1]?.text ?? "", /1. który produkt\?\n2. jaki podpis\?/);
@@ -494,7 +496,8 @@ for (const [agent, policy] of paid ? smoke : scripted)
       assert.match(inputs[2] ?? "", /Produkt/);
       assert.match(inputs[3] ?? "", /Udostępnij/);
       assert.match(inputs[0] ?? "", /Pisz krótko/);
-      assert.doesNotMatch(inputs[3] ?? "", /Pisz krótko/);
+      assert.match(inputs[3] ?? "", /missingPreview/);
+      assert.doesNotMatch(inputs[3] ?? "", /Pisz krótko|pullRequest|interpret:|permission:/);
       assert.ok(outbox[3]?.text.includes(summary.toLowerCase()));
       const id = await digest(sender + " <sharing@example.org>");
       const history = await read(root + "/sessions/" + agent + "?task=" + id, cookie);
@@ -557,7 +560,10 @@ for (const [agent, policy] of paid ? smoke : scripted)
         await wait(() => outbox.length === 10);
         assert.deepEqual(events.slice(-5), ["receipt", "deepseek", "deepseek", "merge", "reply"]);
         assert.match(outbox[9]?.text ?? "", /zmiany zatwierdzone/);
-        assert.doesNotMatch(inputs[6] ?? "", /Pisz krótko/);
+        assert.match(inputs[5] ?? "", /interpret:/);
+        assert.doesNotMatch(inputs[5] ?? "", /permission:|pullRequest/);
+        assert.match(inputs[6] ?? "", /permission:/);
+        assert.doesNotMatch(inputs[6] ?? "", /Pisz krótko|interpret:|pullRequest/);
       } else assert.ok(!events.includes("merge"));
       const update = async (url: string, body: string, session = editor) =>
         mf.dispatchFetch(url, {

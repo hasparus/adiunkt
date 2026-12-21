@@ -7,13 +7,18 @@ import type { Entry } from "../journal.ts";
 import type { Usage } from "../meter.ts";
 import type { Trace } from "./trace.ts";
 
-import { digest } from "../auth.ts";
 import { inferenceCost, maxTokens } from "../budget.ts";
 import { snapshot } from "../checkpoint.ts";
 import { askUser, modelReply } from "../conversation.ts";
 import { addUsage, usage, meter } from "../meter.ts";
 import { inference } from "../model.ts";
-import { verifyCaptures, type Observation, type Inspect } from "../preview.ts";
+import {
+  confirmCaptures,
+  overlay,
+  overlayHash,
+  type Observation,
+  type Inspect,
+} from "../preview.ts";
 import { validateEdits, pullRequest } from "../project.ts";
 import { preamble } from "../prompts.ts";
 import { tools } from "../tools.ts";
@@ -78,14 +83,15 @@ export function live(
       const images = new Map<string, string>();
       const inspect: Inspect = async (base, query) => {
         if (history.length >= 6) throw new Error("Inspection budget exhausted");
+        const files = await overlay(repo, base, query);
         const entry: Observation = {
           base,
-          patch: query.changes.length > 0 ? await digest(JSON.stringify(query.changes)) : null,
+          patch: await overlayHash(files),
           healthy: false,
           files: [],
         };
         const index = history.push(entry);
-        const { clip, ...shot } = await repo.inspect(base, query);
+        const { clip, ...shot } = await repo.inspect(base, query, files);
         const screenshot = index + ".jpg";
         images.set(screenshot, shot.jpeg);
         options.artifact?.(screenshot, shot.jpeg);
@@ -96,8 +102,8 @@ export function live(
           shot.status >= 200 && shot.status < 400 && !shot.viteError && !shot.blank && !shot.errors;
         return { ...shot, screenshot, ...(clip && { video: index + ".webm" }) };
       };
-      const system = preamble(t.agent, options.repository);
       async function prompt(input: Prompt | CheckInput, photos: string[] = []) {
+        const system = preamble(t.agent, options.repository, input.mode);
         const base = "base" in input ? input.base : null;
         const opened = new Set<string>();
         let question: { ask_user: string[] } | undefined;
@@ -119,7 +125,6 @@ export function live(
           local: true,
           preview: () => inspect,
           read: repo.read,
-          instructions: system,
         });
         const harness = await Harness.open(
           new MemoryStorage(),
@@ -136,6 +141,7 @@ export function live(
           const { model } = provider;
           const conversation = await harness.root(context, {
             agent: {
+              instructions: system,
               model: { provider: model.provider, modelId: model.id },
               maxTurns: base ? 25 : 1,
               ...(!base && { tools: [] }),
@@ -173,12 +179,7 @@ export function live(
           if (base && !askUser.safeParse(output).success) {
             const plan = validateEdits(output, opened);
             if (plan.changes.length > 0 || plan.attachments?.length)
-              verifyCaptures(
-                history,
-                base,
-                plan.changes.length > 0 ? await digest(JSON.stringify(plan.changes)) : null,
-                plan.attachments?.map((a) => a.id) ?? [],
-              );
+              await confirmCaptures(repo, history, base, plan);
           }
           return output;
         } finally {

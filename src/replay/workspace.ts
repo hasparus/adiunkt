@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 
 import { run } from "../../sandbox/protocol.ts";
 import { revision } from "../checkpoint.ts";
-import { overlay, capture, type Inspection } from "../preview.ts";
+import { capture, type Inspection } from "../preview.ts";
 import { allowedPath, applyChange, type Change } from "../project.ts";
 
 export const workspace = (directory: string, start: string, original = start) =>
@@ -102,8 +102,7 @@ export const workspace = (directory: string, start: string, original = start) =>
           ]).trim();
           return head;
         },
-        async inspect(base: string, query: Inspection) {
-          const files = await overlay({ read }, base, query);
+        async inspect(base: string, query: Inspection, files: Record<string, string | null>) {
           if (base !== head) throw new Error("Stale inspection");
           for (const file of ["package.json", "bun.lock", "package-lock.json"]) {
             const blob = git(["ls-files", "--stage", "--", file]).split(" ")[1];
