@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { sessions, digest, random } from "../src/auth.ts";
 import { interpretReply, incoming, replyAddress, validTicket } from "../src/decisions.ts";
 import { receive } from "../src/project.ts";
-import { renderReview } from "../src/review.ts";
+import { renderReview } from "../src/review.tsx";
 import { captureUrl, passed, picture } from "../src/shots.ts";
 const sender = "irena@example.net",
   inbox = "poppy@example.org",

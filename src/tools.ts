@@ -7,6 +7,9 @@ import { askUser } from "./conversation.ts";
 import { inspection, tooling, type Inspect } from "./preview.ts";
 
 type Project = {
+  session: (id: string) => Promise<{ base: string; scope: string }>;
+  opened: (id: string, path: string) => void;
+  question: (id: string, request: { ask_user: string[] }) => void;
   read: (base: string, path: string) => Promise<string | null>;
   task: () => string | undefined;
   record: (id: string, event: Entry) => void;
@@ -15,7 +18,15 @@ type Project = {
   instructions: string;
 };
 
-export function tools(store: DurableObjectStorage, project: Project) {
+function category(error: unknown) {
+  if (!(error instanceof Error)) return "unknown";
+  if (/archive|checkout/i.test(error.message)) return "checkout";
+  if (/budget/i.test(error.message)) return "budget";
+  if (/dev server|browser output/i.test(error.message)) return "browser";
+  if (/preview unavailable/i.test(error.message)) return "sandbox";
+  return error.name;
+}
+export function tools(project: Project) {
   const registry = createRegistry();
   const parameters = obj({ path: str() });
   const read: ToolRegistration<typeof parameters> = {
@@ -24,14 +35,25 @@ export function tools(store: DurableObjectStorage, project: Project) {
     parameters,
     replay: "safe",
     execute: async ({ path }, { conversationId }) => {
-      const base = await store.get<string>("snapshot:" + conversationId);
-      if (!base) throw new Error("No snapshot for this session");
+      const session = String(conversationId);
+      const { base } = await project.session(session);
       const id = project.task();
-      if (id) project.record(id, { kind: "read", session: String(conversationId), base, path });
-      const content = await project.read(base, path);
-      const key = "read:" + conversationId;
-      const files = store.kv.get<string[]>(key) ?? [];
-      if (!files.includes(path)) store.kv.put(key, [...files, path]);
+      let content;
+      try {
+        content = await project.read(base, path);
+      } catch (error) {
+        if (id) project.record(id, { kind: "read", session, base, path, result: "failed" });
+        throw error;
+      }
+      if (id)
+        project.record(id, {
+          kind: "read",
+          session,
+          base,
+          path,
+          result: content === null ? "missing" : "found",
+        });
+      project.opened(session, path);
       return {
         output: [{ type: "text", text: content ?? "Missing file" }],
       };
@@ -52,21 +74,32 @@ export function tools(store: DurableObjectStorage, project: Project) {
     parameters: options,
     replay: "safe",
     execute: async (input, { conversationId }) => {
-      const values = await store.get<string>([
-        "snapshot:" + conversationId,
-        "scope:" + conversationId,
-      ]);
-      const base = values.get("snapshot:" + conversationId);
-      const scope = values.get("scope:" + conversationId);
-      if (!base || !scope) throw new Error("Missing session");
-      const run = project.preview(scope);
-      const { jpeg, ...metrics } = await run(base, inspection.parse(input));
+      const session = String(conversationId);
+      const { base, scope } = await project.session(session);
       const id = project.task();
+      const request = JSON.stringify(input);
+      let result;
+      try {
+        result = await project.preview(scope)(base, inspection.parse(input));
+      } catch (error) {
+        if (id)
+          project.record(id, {
+            kind: "inspect_failed",
+            session,
+            base,
+            request,
+            category: category(error),
+          });
+        throw error;
+      }
+      const { jpeg, ...metrics } = result;
       if (id)
         project.record(id, {
           kind: "inspect",
-          session: String(conversationId),
-          request: JSON.stringify(input),
+          base,
+          scope,
+          session,
+          request,
           metrics: JSON.stringify(metrics),
         });
       return {
@@ -86,7 +119,7 @@ export function tools(store: DurableObjectStorage, project: Project) {
     replay: "safe",
     execute: async ({ questions }, { conversationId }) => {
       const request = askUser.parse({ ask_user: questions });
-      store.kv.put("ask:" + conversationId, request);
+      project.question(String(conversationId), request);
       return {
         control: { terminate: true },
         output: [{ type: "text", text: "Waiting for the requester." }],

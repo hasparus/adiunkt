@@ -1,3 +1,4 @@
+import type { Checkpoint, Outcome } from "./checkpoint.ts";
 import type { Usage } from "./meter.ts";
 
 export type Entry =
@@ -22,8 +23,36 @@ export type Entry =
       ms: number;
       usage: Usage;
     }
-  | { kind: "read"; session: string; base: string; path: string }
-  | { kind: "inspect"; session: string; request: string; metrics: string }
+  | {
+      kind: "checkpoint";
+      version: 1;
+      review: Checkpoint;
+      repository: string;
+      local: boolean;
+      prOnly: boolean;
+    }
+  | {
+      kind: "verification";
+      head: string;
+      attempt: number;
+      result: Outcome;
+    }
+  | {
+      kind: "read";
+      session: string;
+      base: string;
+      path: string;
+      result: "found" | "missing" | "failed";
+    }
+  | { kind: "inspect_failed"; session: string; base: string; request: string; category: string }
+  | {
+      kind: "inspect";
+      session: string;
+      base: string;
+      scope: string;
+      request: string;
+      metrics: string;
+    }
   | { kind: "error"; category: string }
   | { kind: "receipt"; sent: boolean; messageId?: string | undefined };
 
@@ -35,9 +64,7 @@ export function journal(sql: SQL) {
   sql.exec("CREATE INDEX IF NOT EXISTS by_task ON events(task,seq)");
   function record(id: string, entry: Entry) {
     try {
-      const data = JSON.stringify(entry)
-        .replaceAll(/(#|\+)[a-f0-9]{48}\b/gi, "$1[redacted]")
-        .replaceAll(/(?:Bearer |sk-)[\w.-]{16,}/gi, "[redacted]");
+      const data = serialize(entry);
       sql.exec("INSERT INTO events(task,at,body) VALUES(?,?,?)", id, Date.now(), data);
     } catch {
       console.error({ status: "journal_error", task: id.slice(0, 16) });
@@ -79,4 +106,10 @@ export function journal(sql: SQL) {
     );
   }
   return { record, read };
+}
+
+export function serialize(entry: Entry) {
+  return JSON.stringify(entry)
+    .replaceAll(/(#|\+)[a-f0-9]{48}\b/gi, "$1[redacted]")
+    .replaceAll(/(?:Bearer |sk-)[\w.-]{16,}/gi, "[redacted]");
 }

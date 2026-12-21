@@ -24,3 +24,5 @@ Run `nub run test:browser` after the build to check the review in Chrome.
 Set `CHROME_PATH` to use a local Chromium executable.
 
 [Deployment and access](docs/deployment.md)
+
+[Task replay](docs/replay.md)

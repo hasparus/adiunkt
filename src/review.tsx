@@ -3,13 +3,12 @@ import Logout01Icon from "@hugeicons/core-free-icons/Logout01Icon";
 import MailReply01Icon from "@hugeicons/core-free-icons/MailReply01Icon";
 import Tick02Icon from "@hugeicons/core-free-icons/Tick02Icon";
 import ViewIcon from "@hugeicons/core-free-icons/ViewIcon";
-import { Effect, Schema } from "effect";
-import { Html, HtmlServer } from "effect/ui/html";
+import { renderToStaticMarkup } from "react-dom/server.edge";
 
 import type { Attachment } from "./media.ts";
 
 import { icon } from "./icon.ts";
-import { markdown } from "./markdown.ts";
+import { Markdown } from "./markdown.tsx";
 
 type State =
   | {
@@ -181,110 +180,151 @@ ${icon("footer a[target]", ViewIcon)}
 ${icon("button[value=approve]", Tick02Icon)}
 `;
 
-function comparison(
-  h: Html.H<never>,
-  id: string,
-  head: string,
-  inbox: string,
-  media?: Attachment[],
-) {
+function Comparison({
+  id,
+  head,
+  inbox,
+  media,
+}: {
+  id: string;
+  head: string;
+  inbox: string;
+  media: Attachment[] | undefined;
+}) {
   const file = (name: string) =>
-    "/media?id=" +
+    "/" +
+    (media ? "media" : name) +
+    "?id=" +
     encodeURIComponent(id) +
     "&v=" +
     encodeURIComponent(head) +
-    "&file=" +
-    encodeURIComponent(name) +
+    (media ? "&file=" + encodeURIComponent(name) : "") +
     "&inbox=" +
     inbox;
-  function shot(side: string, label: string) {
-    const url = media
-      ? file(side)
-      : "/" +
-        side +
-        "?id=" +
-        encodeURIComponent(id) +
-        "&v=" +
-        encodeURIComponent(head) +
-        "&inbox=" +
-        inbox;
-    return h.a
-      .attr("href", url)
-      .attr("target", "_blank")
-      .attr("rel", "noopener")
-      .children(
-        h.small(label),
-        h.img.attr("src", url).attr("alt", "Powiększ widok strony: " + label),
-      );
-  }
-  if (media) {
-    const photos = media.filter((item) => item.id.endsWith(".jpg"));
-    const videos = media.filter((item) => item.id.endsWith(".webm"));
-    return h.div(
-      photos.length > 0 ? h.figure(...photos.map((item) => shot(item.id, item.label))) : "",
-      ...videos.map((item) =>
-        h.div(
-          h.small(item.label),
-          h.video
-            .attr("src", file(item.id))
-            .attr("controls", "")
-            .attr("playsinline", "")
-            .attr("preload", "metadata")
-            .attr("aria-label", item.label),
-        ),
-      ),
-    );
-  }
-  return h.figure(shot("before", "Przed"), shot("after", "Po"));
-}
-
-function decision(h: Html.H<never>, head: string, choice: "approve" | "reject", label: string) {
-  return h.form.attr("method", "post").children(
-    h.input.attr("type", "hidden").attr("name", "head").value(head),
-    h.button
-      .class(choice === "approve" ? "action" : "")
-      .attr("type", "submit")
-      .attr("name", "choice")
-      .attr("value", choice)
-      .attr("title", label)
-      .attr("aria-label", label)
-      .children(choice === "reject" ? label : ""),
+  const items = media ?? [
+    { id: "before", label: "Przed" },
+    { id: "after", label: "Po" },
+  ];
+  const photos = items.filter((item) => !item.id.endsWith(".webm"));
+  const videos = items.filter((item) => item.id.endsWith(".webm"));
+  return (
+    <>
+      {photos.length > 0 && (
+        <figure>
+          {photos.map((item) => (
+            <a key={item.id} href={file(item.id)} target="_blank" rel="noopener">
+              <small>{item.label}</small>
+              <img
+                src={file(item.id)}
+                alt={"Powiększ widok strony: " + item.label}
+                loading="lazy"
+              />
+            </a>
+          ))}
+        </figure>
+      )}
+      {videos.map((item) => (
+        <div key={item.id}>
+          <small>{item.label}</small>
+          <video
+            src={file(item.id)}
+            controls
+            muted
+            playsInline
+            preload="metadata"
+            aria-label={item.label}
+          />
+        </div>
+      ))}
+    </>
   );
 }
 
-function view(h: Html.H<never>, state: State, agent: string, inbox: string) {
-  const logout = h.form
-    .attr("action", "/logout")
-    .attr("method", "post")
-    .children(h.button.attr("title", "Wyloguj się").attr("aria-label", "Wyloguj się"));
-  const header = h.header(h.a.attr("href", "/tasks/" + inbox).children(agent), logout);
+function Decision({ head, choice }: { head: string; choice: "approve" | "reject" }) {
+  const label = choice === "approve" ? "Opublikuj" : "Odrzuć";
+  return (
+    <form method="post">
+      <input type="hidden" name="head" value={head} />
+      <button
+        className={choice === "approve" ? "action" : ""}
+        type="submit"
+        name="choice"
+        value={choice}
+        title={label}
+        aria-label={label}
+      >
+        {choice === "reject" ? label : null}
+      </button>
+    </form>
+  );
+}
+
+function ReviewPage({ state, agent, inbox }: { state: State; agent: string; inbox: string }) {
+  const board = "/tasks/" + inbox;
+  const header = (
+    <header>
+      <a href={board}>{agent}</a>
+      <form action="/logout" method="post">
+        <button type="submit" title="Wyloguj się" aria-label="Wyloguj się" />
+      </form>
+    </header>
+  );
   if ("signedIn" in state)
-    return h.main(
-      header,
-      h.h1(h.a.attr("href", "/tasks/" + inbox).children("tablica zadań")),
-      h.p("Otwórz link z wiadomości, aby zobaczyć zmiany."),
+    return (
+      <main>
+        {header}
+        <h1>
+          <a href={board}>tablica zadań</a>
+        </h1>
+        <p>Otwórz link z wiadomości, aby zobaczyć zmiany.</p>
+      </main>
     );
   if ("rejected" in state)
-    return h.main(header, h.h1("Propozycja odrzucona"), h.p("Strona pozostaje bez zmian."));
+    return (
+      <main>
+        {header}
+        <h1>Propozycja odrzucona</h1>
+        <p>Strona pozostaje bez zmian.</p>
+      </main>
+    );
   if ("error" in state)
-    return h.main(
-      header,
-      h.h1("Nie udało się sprawdzić stanu zmian"),
-      h.p("Otwórz najnowszą wiadomość lub spróbuj ponownie."),
-      h.section(h.a.attr("href", "").children("Sprawdź ponownie")),
+    return (
+      <main>
+        {header}
+        <h1>Nie udało się sprawdzić stanu zmian</h1>
+        <p>Otwórz najnowszą wiadomość lub spróbuj ponownie.</p>
+        <section>
+          <a href="">Sprawdź ponownie</a>
+        </section>
+      </main>
     );
   if ("merged" in state)
-    return h.main(
-      header,
-      h.h1("Zmiany zatwierdzone"),
-      h.p("Aktualizacja strony może potrwać kilka minut."),
+    return (
+      <main>
+        {header}
+        <h1>Zmiany zatwierdzone</h1>
+        <p>Aktualizacja strony może potrwać kilka minut.</p>
+      </main>
     );
   const subject = state.subject.trim() || "Zmiany na stronie";
-  const title = h.h1(subject);
+  const title = <h1>{subject}</h1>;
   if ("working" in state && state.problem)
-    return h.main(header, title, h.p("Publikacja wstrzymana"), h.p(state.problem));
+    return (
+      <main>
+        {header}
+        {title}
+        <p>Publikacja wstrzymana</p>
+        <p>{state.problem}</p>
+      </main>
+    );
   if ("working" in state || !state.ready || (!state.preview && !state.media))
-    return h.main(header, title, h.p("Sprawdzam zmiany. Gdy będą gotowe, dostaniesz e-mail."));
+    return (
+      <main>
+        {header}
+        {title}
+        <p>Sprawdzam zmiany. Gdy będą gotowe, dostaniesz e-mail.</p>
+      </main>
+    );
   const preview = state.preview ? new URL(state.preview) : null;
   if (state.route && preview) preview.pathname = state.route;
   const mailto =
@@ -292,79 +332,73 @@ function view(h: Html.H<never>, state: State, agent: string, inbox: string) {
     state.replyTo +
     "?subject=" +
     encodeURIComponent("Re: " + subject.replaceAll(/[\r\n]/g, " "));
-  return h.main(
-    h.div
-      .class("proposal")
-      .children(
-        header,
-        title,
-        state.summary ? h.p(state.summary) : "",
-        state.id ? comparison(h, state.id, state.head, inbox, state.media) : "",
-        state.report?.trim() ? h.article(...markdown(h, state.report)) : "",
-      ),
-    h.footer(
-      h.button
-        .class("action")
-        .attr("popovertarget", "discard")
-        .attr("aria-label", "Odrzuć")
-        .attr("title", "Odrzuć"),
-      h.aside
-        .attr("popover", "auto")
-        .attr("id", "discard")
-        .attr("role", "dialog")
-        .attr("aria-labelledby", "discard-title")
-        .attr("aria-describedby", "discard-description")
-        .children(
-          h.section(
-            h.div(
-              h.h2.attr("id", "discard-title").children("Odrzucić propozycję?"),
-              h.p.attr("id", "discard-description").children("Strona pozostanie bez zmian."),
-              h.div
-                .class("choices")
-                .children(
-                  decision(h, state.head, "reject", "Odrzuć"),
-                  h.button
-                    .attr("type", "button")
-                    .attr("popovertarget", "discard")
-                    .attr("popovertargetaction", "hide")
-                    .attr("autofocus", "")
-                    .children("Anuluj"),
-                ),
-            ),
-          ),
-        ),
-      h.a
-        .class("action")
-        .attr("href", mailto)
-        .attr("aria-label", "Odpisz na wiadomość")
-        .attr("title", "Odpisz na wiadomość"),
-      preview
-        ? h.a
-            .class("action")
-            .attr("href", preview.href)
-            .attr("target", "_blank")
-            .attr("rel", "noopener noreferrer")
-            .attr("title", "Podgląd")
-            .attr("aria-label", "Podgląd")
-        : "",
-      decision(h, state.head, "approve", "Opublikuj"),
-    ),
+  return (
+    <main>
+      <div className="proposal">
+        {header}
+        {title}
+        {state.summary && <p>{state.summary}</p>}
+        {state.id && (
+          <Comparison id={state.id} head={state.head} inbox={inbox} media={state.media} />
+        )}
+        {state.report?.trim() && (
+          <article>
+            <Markdown source={state.report} />
+          </article>
+        )}
+      </div>
+      <footer>
+        <button
+          type="button"
+          className="action"
+          popoverTarget="discard"
+          aria-label="Odrzuć"
+          title="Odrzuć"
+        />
+        <aside
+          popover="auto"
+          id="discard"
+          role="dialog"
+          aria-labelledby="discard-title"
+          aria-describedby="discard-description"
+        >
+          <section>
+            <div>
+              <h2 id="discard-title">Odrzucić propozycję?</h2>
+              <p id="discard-description">Strona pozostanie bez zmian.</p>
+              <div className="choices">
+                <Decision head={state.head} choice="reject" />
+                <button type="button" popoverTarget="discard" popoverTargetAction="hide" autoFocus>
+                  Anuluj
+                </button>
+              </div>
+            </div>
+          </section>
+        </aside>
+        <a
+          className="action"
+          href={mailto}
+          aria-label="Odpisz na wiadomość"
+          title="Odpisz na wiadomość"
+        />
+        {preview && (
+          <a
+            className="action"
+            href={preview.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Podgląd"
+            aria-label="Podgląd"
+          />
+        )}
+        <Decision head={state.head} choice="approve" />
+      </footer>
+    </main>
   );
 }
 
 export async function renderReview(state: State, agent = "adiunkt", inbox = "adiunkt") {
-  const App = Html.component({
-    name: "Review",
-    model: Schema.Struct({}),
-    message: Schema.Never,
-  }).make({
-    init: () => ({}),
-    update: ($) => $.model,
-    view: (h) => view(h, state, agent, inbox),
-  });
-  const { html } = await Effect.runPromise(
-    HtmlServer.renderToHtml(App, {}).pipe(Effect.provideService(HtmlServer.Static, true)),
-  );
+  const html = renderToStaticMarkup(<ReviewPage state={state} agent={agent} inbox={inbox} />);
   return new Response(
     `<!doctype html><html lang="pl"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Propozycja zmian</title><style>${css}</style></head><body>${html}${"id" in state && state.id ? '<script defer src="/gallery.js"></script>' : ""}</body></html>`,
     {

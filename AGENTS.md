@@ -2,7 +2,7 @@
 
 Use Nub and strict TypeScript. Run `nub run check` before pushing.
 
-Effect UI renders the report and forms. React enhances the gallery and action buttons.
+React renders the board and review pages on the server and enhances interactive controls in the browser.
 Keep decisions usable without JavaScript. Check the mobile and desktop renderers over white and over photos.
 
 Use Playwriter for interactive browser checks in an isolated profile. Agent Browser is also fine.

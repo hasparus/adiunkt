@@ -1,5 +1,4 @@
-import { Effect, Schema } from "effect";
-import { Html, HtmlServer } from "effect/ui/html";
+import { renderToStaticMarkup } from "react-dom/server.edge";
 
 import type { Agent, Card, Stage } from "./board.ts";
 
@@ -32,7 +31,7 @@ const date = new Intl.DateTimeFormat("pl-PL", {
   hour: "2-digit",
   minute: "2-digit",
 });
-const style = `
+const boardCss = `
 *{box-sizing:border-box}body{margin:0;color:#201f25;background:#f8f8f7;--muted:#69686e;--line:#e4e3e1;--surface:white;--link:#155fc2;font:15px/1.45 system-ui,sans-serif}
 main{width:min(1360px,93%);margin:0 auto}header,footer,h2{display:flex;align-items:center;justify-content:space-between;gap:12px}header{border-bottom:1px solid var(--line)}strong{font:inherit;font-weight:550;letter-spacing:-.01em}
 nav{display:flex;align-items:center;gap:18px;min-width:0}nav a{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:5px 0}nav a:first-child,header strong{flex:none}header{padding:21px 0}h1,h2,h3,p{font-size:inherit;margin:0}h1{font-weight:450;color:var(--muted)}h2{font-weight:550;margin:30px 4px 16px}h2:before{content:"";width:9px;height:9px;border-radius:50%;background:#999}section:nth-child(2) h2:before{background:#678bcc}section:nth-child(3) h2:before{background:#ce9247}section:nth-child(4) h2:before{background:#519e81}
@@ -57,7 +56,17 @@ output{display:block;color:var(--muted);font-size:13px;margin-top:8px}
 #identity [data-slot=emoji-picker-emoji]{cursor:pointer;width:min(37px,10vw);height:38px;font-size:21px;display:grid;place-items:center;padding:0;border-radius:9px}
 #identity [data-active]{background:var(--line)}
 `;
-function item(h: Html.H<never>, task: Card, agent: Agent, repo: string, review: boolean) {
+function Task({
+  task,
+  agent,
+  repo,
+  review,
+}: {
+  task: Card;
+  agent: Agent;
+  repo: string;
+  review: boolean;
+}) {
   const { stage, id, usage, pr } = task;
   const seconds = Math.round(task.elapsed / 1000);
   const time =
@@ -67,23 +76,24 @@ function item(h: Html.H<never>, task: Card, agent: Agent, repo: string, review: 
     : usage.nano < 100_000
       ? "< $0.0001"
       : "~$" + (usage.nano / 1e9).toFixed(4);
-  return h.article
-    .attr("id", id)
-    .attr("data-state", stage)
-    .children(
-      h.span(labels[stage]),
-      h.h3(task.subject || "Bez tematu"),
-      h.p(date.format(task.created)),
-      task.attempts ? h.small(time + " pracy" + (usage.calls ? " · " + amount : "")) : "",
-      h.footer(
-        pr && stage !== "pr" && review
-          ? h.a.attr("href", "/?id=" + id + "&inbox=" + agent).children("Zobacz propozycję")
-          : "",
-        pr
-          ? h.a.attr("href", "https://github.com/" + repo + "/pull/" + pr).children("PR #" + pr)
-          : "",
-      ),
-    );
+  return (
+    <article id={id} data-state={stage}>
+      <span>{labels[stage]}</span>
+      <h3>{task.subject || "Bez tematu"}</h3>
+      <p>{date.format(task.created)}</p>
+      {task.attempts > 0 && (
+        <small>
+          {time} pracy{usage.calls ? " · " + amount : ""}
+        </small>
+      )}
+      <footer>
+        {pr && stage !== "pr" && review ? (
+          <a href={"/?id=" + id + "&inbox=" + agent}>Zobacz propozycję</a>
+        ) : null}
+        {pr ? <a href={"https://github.com/" + repo + "/pull/" + pr}>PR #{pr}</a> : null}
+      </footer>
+    </article>
+  );
 }
 export async function boardPage(
   agent: Agent,
@@ -95,72 +105,75 @@ export async function boardPage(
   review = true,
   choices: string[] = [],
 ) {
-  const App = Html.component({
-    name: "Board",
-    model: Schema.Struct({}),
-    message: Schema.Never,
-  }).make({
-    init: () => ({}),
-    update: ($) => $.model,
-    view: (h) =>
-      h.main.class("proposal").children(
-        h.header(
-          h.div.class("identity").children(
-            editable
-              ? h.strong
-                  .attr("id", "identity")
-                  .attr("data-agent", agent)
-                  .attr("data-emoji", emoji)
-                  .attr("data-multiple", choices.length > 1 ? "yes" : "no")
-                  .children(choices.length > 1 ? emoji : emoji + " " + agent)
-              : h.strong(emoji + " " + agent),
-            choices.length > 1
-              ? h.select
-                  .attr("id", "switch-agent")
-                  .attr("aria-label", "Agent")
-                  .children(
-                    ...[agent, ...choices.filter((n) => n !== agent)].map((n) =>
-                      h.option.attr("value", n).children(n),
-                    ),
-                  )
-              : "",
-          ),
-
-          cards
-            ? h.nav.attr("aria-label", "Projekt").children(
-                h.a
-                  .attr("href", "https://github.com/" + repo)
-                  .attr("title", repo)
-                  .children("GitHub"),
-                h.a.attr("href", "/settings?edit=" + agent).children("ustawienia"),
-                website ? h.a.attr("href", website.href).children(website.hostname) : "",
-              )
-            : h.h1("tablica zadań"),
-        ),
-        cards
-          ? h.div.class("grid").children(
-              ...columns.map(([label, states], index) => {
-                const tasks = cards.filter((task) =>
-                  task.lane === undefined ? states.includes(task.stage) : task.lane === index,
-                );
-                return h.section(
-                  h.h2(label, h.span(String(tasks.length))),
-                  h.div
-                    .class("lane")
-                    .attr("data-lane", String(index))
-                    .children(...tasks.map((task) => item(h, task, agent, repo, review))),
-                );
-              }),
-            )
-          : h.p("Otwórz prywatny link z potwierdzenia e-mail. Link działa przez 30 dni."),
-      ),
-  });
-  const { html } = await Effect.runPromise(
-    HtmlServer.renderToHtml(App, {}).pipe(Effect.provideService(HtmlServer.Static, true)),
+  const multiple = choices.length > 1;
+  const html = renderToStaticMarkup(
+    <main className="proposal">
+      <header>
+        <div className="identity">
+          {editable ? (
+            <strong
+              id="identity"
+              data-agent={agent}
+              data-emoji={emoji}
+              data-multiple={multiple ? "yes" : "no"}
+            >
+              {multiple ? emoji : emoji + " " + agent}
+            </strong>
+          ) : (
+            <strong>
+              {emoji} {agent}
+            </strong>
+          )}
+          {multiple && (
+            <select id="switch-agent" aria-label="Agent">
+              {[agent, ...choices.filter((n) => n !== agent)].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        {cards ? (
+          <nav aria-label="Projekt">
+            <a href={"https://github.com/" + repo} title={repo}>
+              GitHub
+            </a>
+            <a href={"/settings?edit=" + agent}>ustawienia</a>
+            {website && <a href={website.href}>{website.hostname}</a>}
+          </nav>
+        ) : (
+          <h1>tablica zadań</h1>
+        )}
+      </header>
+      {cards ? (
+        <div className="grid">
+          {columns.map(([label, states], index) => {
+            const tasks = cards.filter((task) =>
+              task.lane === undefined ? states.includes(task.stage) : task.lane === index,
+            );
+            return (
+              <section key={label}>
+                <h2>
+                  {label}
+                  <span>{tasks.length}</span>
+                </h2>
+                <div className="lane" data-lane={index}>
+                  {tasks.map((task) => (
+                    <Task key={task.id} task={task} agent={agent} repo={repo} review={review} />
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      ) : (
+        <p>Otwórz prywatny link z potwierdzenia e-mail. Link działa przez 30 dni.</p>
+      )}
+    </main>,
   );
-
   return new Response(
-    `<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${agent} · tablica zadań</title><style>${style}</style><body>${html}<script defer src="/gallery.js"></script></body></html>`,
+    `<!doctype html><html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${agent} · tablica zadań</title><style>${boardCss}</style><body>${html}<script defer src="/gallery.js"></script></body></html>`,
     {
       headers: {
         "Content-Type": "text/html; charset=utf-8",

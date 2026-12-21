@@ -1,3 +1,4 @@
+import { Effect } from "effect";
 import { build } from "esbuild";
 import { Miniflare, Response, type Request } from "miniflare";
 import assert from "node:assert/strict";
@@ -10,6 +11,8 @@ import type { Change } from "../src/project.ts";
 
 import { runtime as workerRuntime } from "../cloudflare.config.ts";
 import { digest } from "../src/auth.ts";
+import { run, recorded } from "../src/replay/runner.ts";
+import { page as sessionPage, segment, thread } from "../src/replay/trace.ts";
 
 const sender = "editor@example.org";
 const key = generateKeyPairSync("rsa", { modulusLength: 2048 })
@@ -80,9 +83,14 @@ function github(events: string[], agent: string) {
         .object({ head: z.string(), title: z.string(), body: z.string() })
         .parse(await request.json());
       branch = data.head;
-      assert.equal(branch, agent + "/share-product-links");
-      assert.equal(data.title, metadata.title);
-      assert.ok(data.body.includes(metadata.testPlan));
+      if (agent === "smoke") {
+        assert.match(branch, /^smoke\/[a-z][a-z-]+$/);
+        assert.ok(data.title && data.body);
+      } else {
+        assert.equal(branch, agent + "/share-product-links");
+        assert.equal(data.title, metadata.title);
+        assert.ok(data.body.includes(metadata.testPlan));
+      }
       events.push("pull request");
       return Response.json(pull());
     }
@@ -250,13 +258,20 @@ test("the production Workers runtime downloads preview files and rejects unexpec
   assert.ok(!calls.includes("unexpected.example.org"));
 });
 
-for (const [agent, policy] of [
+const paid = process.argv.includes("--live");
+if (paid && !process.env.DEEPSEEK_API_KEY) throw new Error("Missing DEEPSEEK_API_KEY");
+const scripted = [
   ["poppy", "review"],
   ["mussel", "pull-request"],
   ["new-inbox", "review"],
-] as const)
+] as const;
+const smoke = [["smoke", "review"]] as const;
+for (const [agent, policy] of paid ? smoke : scripted)
   test(
-    agent + " sends a receipt before DeepSeek starts, asks for context and returns one proposal",
+    paid
+      ? "a real DeepSeek edit reaches the review email"
+      : agent +
+          " sends a receipt before DeepSeek starts, asks for context and returns one proposal",
     async (t) => {
       const inbox = agent + "@mail.example.org";
       const outbox: z.infer<typeof envelope>[] = [];
@@ -286,8 +301,8 @@ for (const [agent, policy] of [
           if (request.url === root + "/send") {
             const mail = envelope.parse(await request.json());
             sends++;
-            if (sends === 1) return new Response(null, { status: 503 });
-            if (sends === 2) await once(gate, "accept");
+            if (!paid && sends === 1) return new Response(null, { status: 503 });
+            if (!paid && sends === 2) await once(gate, "accept");
             events.push(mail.text.startsWith("mam twoją") ? "receipt" : "reply");
             outbox.push(mail);
             return Response.json({ messageId: "out-" + outbox.length + "@example.org" });
@@ -295,6 +310,30 @@ for (const [agent, policy] of [
           if (request.url === "https://api.deepseek.com/chat/completions") {
             inputs.push(await request.text());
             events.push("deepseek");
+            if (paid) {
+              assert.equal(events[0], "receipt");
+              assert.ok(inputs.length <= 4, "Four completion limit");
+              const body = inputs.at(-1);
+              assert.ok(body && new TextEncoder().encode(body).length <= 32_768);
+              z.object({
+                model: z.literal("deepseek-flash"),
+                max_tokens: z.int().positive().max(16_384),
+              }).parse(JSON.parse(body));
+              const response = await fetch("https://api.deepseek.com/chat/completions", {
+                method: "POST",
+                body,
+                headers: {
+                  "Content-Type": "application/json",
+                  Authorization: "Bearer " + process.env.DEEPSEEK_API_KEY,
+                },
+                redirect: "error",
+                signal: AbortSignal.timeout(90_000),
+              });
+              assert.equal(response.status, 200);
+              return new Response(await response.arrayBuffer(), {
+                headers: { "content-type": "text/event-stream" },
+              });
+            }
             if (inputs.length === 1)
               return stream({ questions: ["Który produkt?", "Jaki podpis?"] });
             if (inputs.length === 2) return stream({ path });
@@ -392,12 +431,31 @@ for (const [agent, policy] of [
       const wait = async (condition: () => boolean) => {
         await t.waitFor(
           () => {
-            assert.deepEqual(errors, []);
-            assert.ok(condition(), JSON.stringify(events));
+            assert.ok(errors.length > 0 || condition(), JSON.stringify(events));
           },
-          { timeout: 5000 },
+          { timeout: paid ? 360_000 : 5000 },
         );
+        assert.deepEqual(errors, []);
       };
+      if (paid) {
+        await send(
+          "edit",
+          "W pliku src/pages/index.astro zamień dokładnie „Produkt” na „Produkt <button>Udostępnij</button>”. To tylko zmiana tekstu i znacznika. Bez obsługi kliknięcia i zrzutów ekranu. Przygotuj propozycję do oceny.",
+        );
+        await wait(() => outbox.length === 2);
+        assert.equal(events.filter((e) => e === "pull request").length, 1);
+        assert.equal(events.at(-1), "reply");
+        assert.match(
+          outbox[1]?.text ?? "",
+          /https:\/\/mail\.example\.org\/\?id=[a-f0-9]{64}&inbox=smoke/,
+        );
+        assert.doesNotMatch(
+          outbox[1]?.text ?? "",
+          /harness|test feedback|<think|ask_user|read_file/i,
+        );
+        assert.ok(outbox[1]?.replyTo?.startsWith("smoke+"));
+        return;
+      }
       await send("sharing", "Dodaj udostępnianie.");
       await wait(() => sends === 2);
       assert.equal(events.length, 0);
@@ -439,6 +497,23 @@ for (const [agent, policy] of [
       assert.doesNotMatch(inputs[3] ?? "", /Pisz krótko/);
       assert.ok(outbox[3]?.text.includes(summary.toLowerCase()));
       const id = await digest(sender + " <sharing@example.org>");
+      const history = await read(root + "/sessions/" + agent + "?task=" + id, cookie);
+      assert.equal(history.status, 200);
+      const messages = thread([sessionPage.parse(await history.json())]);
+      const reply = messages[1];
+      assert.ok(reply);
+      const recordedTask = segment(reply);
+      const checkpoint = recordedTask.points[0]?.seq;
+      assert.ok(checkpoint);
+      for (const seq of [undefined, checkpoint]) {
+        const replay = await Effect.runPromise(
+          run(recordedTask, seq).pipe(Effect.provide(recorded(recordedTask, seq))),
+        );
+        assert.equal(replay.pr, 22);
+        assert.equal(replay.stage, "ready");
+        assert.equal(replay.unused, 0);
+        assert.equal(replay.email.replace("https://review.invalid", root), recordedTask.original);
+      }
       if (policy === "review") {
         assert.ok(outbox[3]?.text.includes(root + "/?id=" + id + "&inbox=" + agent));
         assert.ok(outbox[3]?.replyTo?.startsWith(agent + "+"));

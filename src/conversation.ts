@@ -22,6 +22,15 @@ export function lowercase(text: string) {
     .join("");
 }
 
+export function outgoing(
+  text: string,
+  fallback = "nie udało mi się przygotować odpowiedzi. odpisz „ponów”, a spróbuję jeszcze raz.",
+) {
+  const internal =
+    /<\/?(?:think|thinking|analysis|reasoning|tool_call)\b|(?:^|\n)\s*(?:test feedback|analysis|internal notes|system prompt|chain of thought|rozumowanie|uwagi wewnętrzne|debug)\s*:|\b(?:harness|ask_user|read_file)\b/i;
+  return internal.test(text) ? fallback : text;
+}
+
 export const retry = "odpowiedz na tę wiadomość, żeby wznowić pracę. możesz też dopisać szczegóły.";
 
 export function failure(error: Error) {

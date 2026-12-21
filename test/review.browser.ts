@@ -6,9 +6,9 @@ import test from "node:test";
 import { chromium, devices } from "playwright-core";
 import { z } from "zod";
 
-import { boardPage } from "../src/board-page.ts";
+import { boardPage } from "../src/board-page.tsx";
 import { usage } from "../src/meter.ts";
-import { renderReview } from "../src/review.ts";
+import { renderReview } from "../src/review.tsx";
 
 const gallery = await readFile("dist/gallery/gallery.js");
 const image = Uint8Array.from(
@@ -342,4 +342,32 @@ test("the agent picker appears only for multiple inboxes and opens the selected 
   await page.waitForURL("https://example.org/tasks/rose", { timeout: 3000 });
   assert.equal(await picker.inputValue(), "rose");
   assert.ok(await page.evaluate("document.documentElement.scrollWidth<=innerWidth"));
+});
+
+test("the rendered decision forms work without JavaScript", async (t) => {
+  const browser = await chromium.launch(
+    executablePath ? { executablePath } : { channel: "chrome" },
+  );
+  t.after(async () => browser.close());
+  const page = await browser.newPage({ javaScriptEnabled: false });
+  const head = "a".repeat(40);
+  const review = await renderReview({
+    head,
+    subject: "Test",
+    replyTo: "example@example.org",
+    ready: true,
+    media: [],
+    preview: null,
+  });
+  const html = await review.text();
+  await page.route("https://example.org/**", async (route) =>
+    route.fulfill({ contentType: "text/html", body: html }),
+  );
+  for (const choice of ["approve", "reject"]) {
+    await page.goto("https://example.org/");
+    if (choice === "reject") await page.locator("footer>button").click();
+    const sent = page.waitForRequest((req) => req.method() === "POST");
+    await page.locator('button[value="' + choice + '"]').click();
+    assert.equal((await sent).postData(), "head=" + head + "&choice=" + choice);
+  }
 });
