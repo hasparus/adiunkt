@@ -68,6 +68,11 @@ Route the dedicated mail subdomain’s catch-all to `adiunkt` once. Remove confl
 envelope recipient and supplies a single trusted `mx.cloudflare.net` authentication result with
 DKIM and DMARC passes. Reject upstream mail that can inject this header.
 
+PR-only inboxes can accept Cloudflare Email Sending submissions from explicitly listed
+addresses on their own mail subdomain. For generated return paths on `cf-bounce`, require SPF
+for the return path, DKIM for the inbox domain and DMARC for the visible sender domain.
+Review inboxes and the administrator still require the exact envelope sender.
+
 ## Administrator
 
 Set `ADMIN_EMAIL` to the global administrator. This address can use every inbox. Regular changes stay with the requester.

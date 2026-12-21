@@ -66,3 +66,48 @@ test("sessions expire on sender removal or invitation reassignment", async () =>
   assert.equal(await sessions(storage, original, [])(req), null);
   assert.equal(await sessions(storage, reassigned, [sender])(req), null);
 });
+
+test("Cloudflare return paths require an explicitly enrolled, aligned sender on a PR-only inbox", async () => {
+  const mailbox = "demo@mail.example.org";
+  const tester = "tester@mail.example.org";
+  const envelope = "b1test@cf-bounce.mail.example.org";
+  const raw = [
+    "From: Tester <" + tester + ">",
+    "Message-ID: <test-1@mail.example.org>",
+    "Authentication-Results: mx.cloudflare.net; dkim=pass header.d=example.net;",
+    " dkim=pass header.d=mail.example.org header.s=cf;",
+    " dmarc=pass header.from=mail.example.org;",
+    " spf=pass smtp.helo=example.net; spf=pass smtp.mailfrom=" + envelope,
+    "",
+    "Ile kosztuje kawa?",
+  ].join("\r\n");
+  const submit = (data: string, from = envelope) =>
+    receive(data, from, mailbox, mailbox, [tester, sender], [tester]);
+  const job = await submit(raw);
+  assert.equal(job?.sender, tester);
+  assert.equal(job?.text, "Ile kosztuje kawa?");
+  assert.equal(await submit(raw.replace("b1test@", "")), null);
+  assert.equal(
+    (await submit(raw.replace("b1test@", "b2test@"), "b2test@cf-bounce.mail.example.org"))?.id,
+    job?.id,
+  );
+  assert.equal(await receive(raw, envelope, mailbox, mailbox, [tester]), null);
+  assert.equal(await receive(raw, envelope, mailbox, mailbox, [], [tester]), null);
+  assert.equal(await submit(raw, "different@example.org"), null);
+  assert.equal(await submit(raw, "bad@cf-bounce.mail.example.org.evil"), null);
+  assert.equal(await submit(raw.replace(tester, sender)), null);
+  for (const bad of [
+    raw.replace("header.d=mail.", "header.d=other."),
+    raw.replace("header.from=mail.", "header.from=other."),
+    raw.replace("header.d=mail.example.org", "(header.d=mail.example.org)"),
+    raw.replace("spf=pass smtp.mailfrom", "spf=fail smtp.mailfrom"),
+    raw.replace("smtp.mailfrom=b1test", "smtp.mailfrom=other"),
+    raw.replace(
+      "header.from=mail.example.org",
+      "header.from=mail.example.org header.from=other.org",
+    ),
+    "Auto-Submitted: auto-replied\r\n" + raw,
+    "From: " + tester + "\r\n" + raw,
+  ])
+    assert.equal(await submit(bad), null);
+});

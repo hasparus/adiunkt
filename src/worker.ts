@@ -609,6 +609,9 @@ const handler = {
       mail.to,
       address(account, env),
       senders(account, env),
+      account.policy === "pull-request"
+        ? account.senders.filter((sender) => sender !== env.ADMIN_EMAIL)
+        : [],
     );
     if (job) await env.Inboxes.getByName(objectName(account)).accept(account, job);
     else {

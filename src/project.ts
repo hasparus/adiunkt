@@ -21,7 +21,11 @@ export type Job = {
   subject: string;
   text: string | null;
 };
-function authenticated(header: string) {
+function aligned(method: string, field: string, domain: string) {
+  const values = method.split(/\s+/).filter((token) => token.startsWith(field + "="));
+  return values.length === 1 && values[0] === field + "=" + domain;
+}
+function authenticated(header: string, bounce?: { domain: string; envelope: string }) {
   let visible = "";
   let depth = 0;
   let quoted = false;
@@ -43,11 +47,24 @@ function authenticated(header: string) {
   if (depth || quoted) return false;
   const [authority, ...methods] = visible.split(";").map((part) => part.trim());
   const dmarc = methods.filter((method) => /^dmarc\s*=/.test(method));
+  const signatures = methods.filter((method) => /^dkim\s*=\s*pass(?:\s|$)/.test(method));
+  const policy = dmarc[0] ?? "";
+  if (
+    authority !== "mx.cloudflare.net" ||
+    signatures.length === 0 ||
+    dmarc.length !== 1 ||
+    !/^dmarc\s*=\s*pass(?:\s|$)/.test(policy)
+  )
+    return false;
+  if (!bounce) return true;
+  const { domain, envelope } = bounce;
   return (
-    authority === "mx.cloudflare.net" &&
-    methods.some((method) => /^dkim\s*=\s*pass(?:\s|$)/.test(method)) &&
-    dmarc.length === 1 &&
-    /^dmarc\s*=\s*pass(?:\s|$)/.test(dmarc[0] ?? "")
+    aligned(policy, "header.from", domain) &&
+    signatures.some((method) => aligned(method, "header.d", domain)) &&
+    methods.some(
+      (method) =>
+        /^spf\s*=\s*pass(?:\s|$)/.test(method) && aligned(method, "smtp.mailfrom", envelope),
+    )
   );
 }
 
@@ -57,21 +74,38 @@ export async function receive(
   to: string,
   inbox: string,
   allowed: string[],
+  transactionalSenders: readonly string[] = [],
 ) {
-  const sender = from.toLowerCase();
+  const envelope = from.toLowerCase();
   const route = incoming(to, inbox);
-  if (!sender || !allowed.includes(sender) || sender === inbox || !route) return null;
+  if (!route || !envelope) return null;
+  const domain = inbox.split("@")[1];
+  const bounce =
+    domain &&
+    route.kind === "task" &&
+    transactionalSenders.length > 0 &&
+    envelope.endsWith("@cf-bounce." + domain) &&
+    /^[a-z0-9]+@[^@]+$/.test(envelope)
+      ? { domain, envelope }
+      : undefined;
+  if (!bounce && !allowed.includes(envelope)) return null;
   const msg = await PostalMime.parse(raw);
   const values = (key: string) => msg.headers.filter((h) => h.key === key).map((h) => h.value);
   const auth = values("authentication-results");
   const automatic = values("auto-submitted");
   const addresses = addressParser(values("from")[0] ?? "");
+  const sender = addresses[0]?.address?.toLowerCase();
   if (
+    !sender ||
+    sender === inbox ||
+    !allowed.includes(sender) ||
+    (bounce
+      ? !transactionalSenders.includes(sender) || !sender.endsWith("@" + bounce.domain)
+      : sender !== envelope) ||
     values("from").length !== 1 ||
     addresses.length !== 1 ||
-    addresses[0]?.address?.toLowerCase() !== sender ||
     auth.length !== 1 ||
-    !authenticated(auth[0] ?? "") ||
+    !authenticated(auth[0] ?? "", bounce) ||
     automatic.length > 1 ||
     (automatic.length > 0 && automatic[0]?.trim().toLowerCase() !== "no") ||
     ["precedence", "list-id", "x-auto-response-suppress"].some((k) => values(k).length)
