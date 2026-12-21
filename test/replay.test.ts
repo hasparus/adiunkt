@@ -1,6 +1,9 @@
 import { Effect } from "effect";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import type { Entry } from "../src/journal.ts";
@@ -164,7 +167,13 @@ test("a legacy task reconstructs its first review from a pinned repair", async (
 });
 
 test("a new Pi session runs in a disposable Git repository and captures its reply", async (t) => {
-  const start = git("rev-parse", "HEAD");
+  const directory = mkdtempSync(join(tmpdir(), "adiunkt-shallow-"));
+  t.after(() => {
+    rmSync(directory, { recursive: true, force: true });
+  });
+  git("clone", "--quiet", "--bare", "--no-local", "--depth=1", ".", directory);
+  assert.equal(git("-C", directory, "rev-parse", "--is-shallow-repository"), "true");
+  const start = git("-C", directory, "rev-parse", "HEAD");
   const input = fixture([
     received,
     plan({ mode: "task", text: received.text, base: start }, { message: "old", changes: [] }),
@@ -188,7 +197,7 @@ test("a new Pi session runs in a disposable Git repository and captures its repl
   const events: Entry[] = [];
   const services = live(input, {
     key: "fake",
-    directory: ".",
+    directory,
     repository: "owner/site",
     budget: allowance(500_000_000),
     events,
@@ -204,7 +213,7 @@ test("a new Pi session runs in a disposable Git repository and captures its repl
   assert.equal(calls.length, 2);
   assert.equal(cost.calls, 2);
   assert.notEqual(result.head, start);
-  assert.equal(git("rev-parse", "HEAD"), start);
+  assert.equal(git("-C", directory, "rev-parse", "HEAD"), start);
   assert.match(result.email, /przycisk/);
 });
 

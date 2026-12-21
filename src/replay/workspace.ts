@@ -40,7 +40,7 @@ export const workspace = (directory: string, start: string, original = start) =>
       git(["init", "--bare", "--quiet"]);
       let head = revision.parse(start);
       const root = revision.parse(original);
-      git(["merge-base", "--is-ancestor", root, head]);
+      if (root !== head) git(["-C", source, "merge-base", "--is-ancestor", root, head]);
       git(["read-tree", head]);
       const paths = () =>
         git(["ls-files", "--stage", "-z"])
