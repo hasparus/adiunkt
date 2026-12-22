@@ -10,6 +10,7 @@ import { boardPage } from "../src/board-page.tsx";
 import { usage } from "../src/meter.ts";
 import { debuggerPage } from "../src/replay/dashboard.tsx";
 import { renderReview } from "../src/review.tsx";
+import { database } from "./journal.ts";
 
 const gallery = await readFile("dist/gallery/gallery.js");
 const image = Uint8Array.from(
@@ -391,30 +392,24 @@ test("the debugger submits the selected message with a same-origin POST", async 
     usage: usage(),
     attempts: 1,
   };
-  const history = {
-    read: () =>
-      Response.json({
-        agent: "agent",
-        version: 1,
-        next: null,
-        events: [
-          {
-            seq: 1,
-            task,
-            event: { kind: "received", subject: card.subject, text: "Add share button." },
-          },
-          {
-            seq: 2,
-            task,
-            event: {
-              kind: "turn",
-              input: JSON.stringify({ mode: "task", base: "a".repeat(40) }),
-              answer: null,
-            },
-          },
-        ],
-      }),
-  };
+  using db = database();
+  const { history } = db;
+  history.record(task, {
+    kind: "received",
+    message: task,
+    subject: card.subject,
+    text: "Add share button.",
+  });
+  history.record(task, {
+    kind: "turn",
+    input: JSON.stringify({ mode: "task", base: "a".repeat(40) }),
+    answer: null,
+    model: "test",
+    images: 0,
+    ms: 0,
+    system: "",
+    usage: usage(),
+  });
   const response = await debuggerPage(url, "agent", ["agent"], [card], history, {
     enabled: true,
     local: true,
@@ -426,7 +421,18 @@ test("the debugger submits the selected message with a same-origin POST", async 
     if (route.request().method() === "POST") await route.fulfill({ status: 204 });
     else await route.fulfill({ headers: Object.fromEntries(response.headers), body });
   });
+  await page
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], { origin: url.origin });
   await page.goto(url.href);
+  await page.getByLabel("Feedback").fill("Recover without asking me to retry.");
+  await page.getByRole("button", { name: "Copy debugging prompt" }).click();
+  await page.getByText("Copied", { exact: true }).waitFor({ timeout: 3000 });
+  const prompt = z.string().parse(await page.evaluate("navigator.clipboard.readText()"));
+  assert.ok(prompt.includes(task));
+  assert.match(prompt, /"message":1/);
+  assert.match(prompt, /Recover without asking me/);
+  assert.doesNotMatch(prompt, /Add share button|Sharing|Bearer/);
   const [request] = await Promise.all([
     page.waitForRequest((r) => r.method() === "POST"),
     page.getByRole("button", { name: "Run live" }).click(),

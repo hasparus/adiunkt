@@ -2,9 +2,9 @@ import { z } from "zod";
 
 import { checkpoint, outcome, revision, type Checkpoint } from "../checkpoint.ts";
 import { modelReply } from "../conversation.ts";
+import { eventSchema } from "../journal.ts";
 import { answer } from "../project.ts";
 
-export const eventSchema = z.looseObject({ kind: z.string() });
 const record = z.object({
   seq: z.int().positive(),
   at: z.int().optional(),

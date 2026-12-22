@@ -47,8 +47,13 @@ export class Poppy extends Agent {
 
 export default {
   ...handler,
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const path = new URL(req.url).pathname;
+    if (path === "/mcp") {
+      const client = new Request(req);
+      client.headers.set("Host", new URL(client.url).host);
+      return handler.fetch(client, env, ctx);
+    }
     if (path === "/archive" || path === "/package") {
       try {
         if (path === "/archive")
@@ -58,7 +63,7 @@ export default {
         return new Response(null, { status: 502 });
       }
     }
-    return handler.fetch(req, env);
+    return handler.fetch(req, env, ctx);
   },
   async queue(batch, env) {
     for (const message of batch.messages) {

@@ -22,6 +22,7 @@
   "dependencies": {
     "@base-ui/react": "^1.9.0",
     "@cloudflare/puppeteer": "^2.0.1",
+    "@cloudflare/workers-oauth-provider": "1.5.0",
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
@@ -30,6 +31,7 @@
     "@earendil-works/pi-durable": "~1.10.0",
     "@earendil-works/pi-schema": "~1.10.0",
     "@hugeicons/core-free-icons": "^4.5.0",
+    "@modelcontextprotocol/server": "2.4.0",
     "@ramka/react": "^0.1.1",
     "@simplewebauthn/server": "13",
     "agents": "^0.36.0",

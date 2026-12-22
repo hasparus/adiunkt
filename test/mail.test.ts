@@ -13,6 +13,7 @@ import { runtime as workerRuntime } from "../cloudflare.config.ts";
 import { digest } from "../src/auth.ts";
 import { run, recorded } from "../src/replay/runner.ts";
 import { page as sessionPage, segment, thread } from "../src/replay/trace.ts";
+import { testDebugClient } from "./debug-client.ts";
 
 const sender = "editor@mail.example.org";
 const key = generateKeyPairSync("rsa", { modulusLength: 2048 })
@@ -564,6 +565,7 @@ for (const [agent, policy] of paid ? smoke : scripted)
           );
         assert.equal((await submit("email", crypto.randomUUID(), editor)).status, 403);
         assert.equal((await submit("99999", crypto.randomUUID())).status, 400);
+        let lastTrial = "";
         for (const from of ["email", String(checkpoint)]) {
           const nonce = crypto.randomUUID();
           const response = await submit(from, nonce);
@@ -591,6 +593,7 @@ for (const [agent, policy] of paid ? smoke : scripted)
           assert.equal((await read(download)).status, 403);
           const output = sessionPage.parse(await (await read(download, cookie)).json());
           assert.notEqual(output.events[0]?.task, id);
+          lastTrial = output.events[0]?.task ?? "";
           assert.equal(
             output.events.at(-1)?.event.stage,
             policy === "pull-request" ? "pr" : "ready",
@@ -600,6 +603,10 @@ for (const [agent, policy] of paid ? smoke : scripted)
             from === "email" ? 2 : 1,
           );
         }
+        await testDebugClient(
+          { mf, dashboard, agent, cookie, editor },
+          { id, message, checkpoint, lastTrial },
+        );
         missingRevision = true;
         const failed = await submit("email", crypto.randomUUID());
         const failedUrl = failed.headers.get("location")?.split("#")[0];

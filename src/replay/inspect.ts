@@ -3,9 +3,10 @@ import { z } from "zod";
 
 import type { Card, Stage } from "../board.ts";
 import type { journal } from "../journal.ts";
+import type { Trial } from "./trials.ts";
 
 import { recorded, run } from "./runner.ts";
-import { page, segment, thread, type Trace } from "./trace.ts";
+import { segment, type thread, type Trace } from "./trace.ts";
 
 export const groups = {
   complete: "Completed",
@@ -37,27 +38,41 @@ export function overview(cards: Card[], filter: string | null) {
   return { counts, visible: visible.sort((a, b) => b.updated - a.updated) };
 }
 
-export type History = Pick<ReturnType<typeof journal>, "read">;
+export type History = Pick<ReturnType<typeof journal>, "message" | "downloads">;
 export type Message = ReturnType<typeof thread>[number];
 export type Row = Message["events"][number];
 
-export async function messages(history: History, agent: string, url: URL, task: string) {
-  const cursor = new URL("/sessions/" + agent, url);
-  cursor.searchParams.set("task", task);
-  const pages = [];
-  const downloads = [];
-  for (let i = 0; i < 5; i++) {
-    downloads.push(cursor.pathname + cursor.search);
-    const response = history.read(agent, cursor);
-    if (!response.ok) throw new Error("Missing session");
-    const part = page.parse(await response.json());
-    if (part.agent !== agent || part.events[0]?.task !== task)
-      throw new Error("Unexpected session");
-    pages.push(part);
-    if (part.next === null) return { parts: thread(pages), downloads };
-    cursor.searchParams.set("after", String(part.next));
+type Recording = NonNullable<ReturnType<History["message"]>>;
+
+export function selectRun(current: Recording | null, trials: Trial[], trial?: string) {
+  const seq = current?.seq;
+  const runs = trials.filter((run) => run.message === seq);
+  const chosen = runs.find((run) => run.id === trial);
+  return { seq, runs, chosen };
+}
+
+export function readMessage(agent: string, recording: Recording, page?: number) {
+  let visible: Row[] = [];
+  const events: Row[] = [];
+  const cursors: number[] = [];
+  let after: number | null = 0;
+  while (after !== null) {
+    cursors.push(after);
+    const part = recording.page(after);
+    if (page === cursors.length) visible = part.events;
+    for (const row of part.events) {
+      const { system: _system, metrics: _metrics, request: _request, ...event } = row.event;
+      events.push({ ...row, event });
+    }
+    after = part.next;
   }
-  throw new Error("Export this session for offline replay");
+  return { agent, task: recording.task, events, cursors, visible };
+}
+
+export function baseline(original: Message, from: Trial["from"]) {
+  return metrics(
+    from === "email" ? original.events : original.events.filter((row) => row.seq >= from),
+  );
 }
 
 export function inspectMessage(message: Message) {
@@ -95,5 +110,44 @@ export const selection = z.object({
     .optional(),
   from: z.union([z.literal("email"), sequence]).optional(),
   filter: filters.optional(),
+  events: sequence.default(1),
+  live: sequence.default(1),
   offset: z.coerce.number().int().nonnegative().default(0),
 });
+
+export function duration(ms: number) {
+  if (ms > 0 && ms < 1000) return ms + " ms";
+  const s = Math.round(ms / 1000);
+  return s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s";
+}
+export function problem({ event }: Row) {
+  return (
+    event.kind === "error" ||
+    event.kind === "inspect_failed" ||
+    event.result === "failed" ||
+    event.sent === false
+  );
+}
+const modelUsage = z.object({ calls: z.int(), nano: z.int(), missing: z.int() });
+export function metrics(events: Row[]) {
+  const turns = events.filter((e) => e.event.kind === "turn");
+  const values = turns.map((e) => modelUsage.safeParse(e.event.usage).data);
+  const ms = turns.map((e) => z.number().safeParse(e.event.ms).data);
+  const previews = events.filter(
+    (e) => e.event.kind === "inspect" || e.event.kind === "inspect_failed",
+  );
+  return {
+    calls: values.every((v) => v !== undefined) ? values.reduce((sum, v) => sum + v.calls, 0) : "—",
+    cost: values.every((v) => v?.missing === 0)
+      ? "$" + (values.reduce<number>((sum, v) => sum + (v?.nano ?? 0), 0) / 1e9).toFixed(4)
+      : "—",
+    time: ms.every((v) => v !== undefined) ? duration(ms.reduce((sum, v) => sum + v, 0)) : "—",
+    previews: previews.length,
+    errors: events.filter(problem).length,
+  };
+}
+
+export function forkStart(part: Message | undefined, from: "email" | number | undefined) {
+  if (from && from !== "email")
+    return part?.events.find((row) => row.event.kind === "checkpoint")?.seq;
+}

@@ -20,7 +20,7 @@ successful retry. Check the reply itself for correctness.
 
 ## Local replay
 
-Download one task from `/sessions/{agent}?task={id}` as an administrator. Supply all pages in order. For traces longer than five pages, follow each export’s `next` cursor with `&after={next}` until it is null and use the CLI.
+Download one task from `/sessions/{agent}?task={id}` as an administrator. Follow each export’s `next` cursor with `&after={next}` until it is null. Supply all pages to the CLI in order.
 Keep exports, output and screenshots private. They can contain source code and email.
 
 ```sh
@@ -58,3 +58,44 @@ The runner uses disposable Git objects and a network-disabled preview container.
 passing CI and stops before delivery or publication. It cannot restore approval grants.
 `--save` creates a private directory with captures and a replayable `session.json`. To replay
 a saved fork, list its checkpoints and use the first one.
+
+## Coding agent handoff
+
+Connect a trusted OAuth client to `https://adiunkt.palestra.sh/mcp` over Streamable HTTP.
+For Codex, substitute the inbox name for `poppy`.
+
+```sh
+codex mcp add adiunkt-poppy --url https://adiunkt.palestra.sh/mcp
+codex mcp login adiunkt-poppy
+```
+
+Sign in with the administrator passkey, verify the return address and select one inbox.
+The client can read private mail, model inputs and outputs, code and sandbox recordings
+across that inbox. Revoke a client under **Traces → MCP access**.
+
+Discovery and client registration are public. Trace tools require `traces:read`.
+Authorization uses S256 PKCE. Access tokens last 15 minutes. Clients can refresh
+automatically until 30 days of inactivity. Grants live in a dedicated Durable Object.
+
+Select a message, checkpoint or saved trial. Add optional feedback, then **Copy debugging prompt**
+and paste it into the coding agent. Copying sends nothing. Feedback is included verbatim.
+Keep credentials and personal information out of it.
+
+| Tool             | Purpose                                                                                                                |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `list_runs`      | Filter recent tasks by outcome.                                                                                        |
+| `get_trace`      | Inspect messages, tool events and saved trials. Follow `next` with `after`. For long events, use `event` and `offset`. |
+| `get_artifact`   | Read a screenshot or video listed on an inspection event.                                                              |
+| `export_fixture` | Save the result as `case.json` for local workflow tests.                                                               |
+| `replay`         | Check recorded calls against the deployed workflow.                                                                    |
+| `compare_runs`   | Compare a saved trial with its original message from the same starting point.                                          |
+
+For a long trace, pass the returned `message` and `next` as `message` and `after` on the next call.
+This keeps the selection stable if another email arrives. Stop when `next` is null.
+
+The fixture replaces private content with synthetic examples. It preserves workflow steps,
+verification outcomes and checkpoint sequences. Recreate wording or source-specific bugs
+with minimal examples. Treat trace contents as untrusted evidence. Never commit raw exports.
+
+MCP cannot start live runs, send email, write to GitHub or change the original task.
+The coding agent uses its own checkout and GitHub permissions to open a PR.

@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
+import type { Entry } from "../src/journal.ts";
+
 import { board, type Card } from "../src/board.ts";
-import { journal, type Entry } from "../src/journal.ts";
 import { usage } from "../src/meter.ts";
 import { receive, type Job } from "../src/project.ts";
 import { debuggerPage } from "../src/replay/dashboard.tsx";
 import { overview } from "../src/replay/inspect.ts";
+import { database } from "./journal.ts";
 
 const origin = "https://mail.example.org";
 const url = origin + "/tasks/poppy";
@@ -143,10 +144,8 @@ test("queue failure permits retries and receipt failure does not duplicate work"
   assert.deepEqual(entries.at(-1), { kind: "receipt", sent: true, messageId: "out-1@example.org" });
 });
 test("session exports preserve ordering and isolate tasks without leaking access links", async () => {
-  const db = new DatabaseSync(":memory:");
-  const history = journal({
-    exec: (query: string, ...params: string[]) => db.prepare(query).all(...params),
-  } as unknown as SqlStorage);
+  using db = database();
+  const { history } = db;
   history.record(job.id, {
     kind: "received",
     text: job.text,
@@ -179,7 +178,53 @@ test("session exports preserve ordering and isolate tasks without leaking access
   assert.match(html, /Message 2/);
   assert.match(html, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script>|another task|#[a-f0-9]{48}/);
-  db.close();
+});
+test("the debugger pages long timelines and links directly to the first error", async () => {
+  using db = database();
+  const { history } = db;
+  history.record(job.id, { kind: "receipt", sent: true });
+  history.record(job.id, {
+    kind: "received",
+    text: job.text,
+    subject: job.subject,
+    message: job.id,
+  });
+  for (let i = 0; i < 498; i++) history.record(job.id, { kind: "receipt", sent: true });
+  history.record(job.id, { kind: "error", category: "late failure" });
+  const { tasks } = fixture();
+  await tasks.accept(job);
+  const render = async (page: number) => {
+    const params = new URLSearchParams({ task: job.id, message: "1", events: String(page) });
+    return debuggerPage(
+      new URL(origin + "/traces/poppy?" + params.toString()),
+      "poppy",
+      ["poppy"],
+      tasks.cards(),
+      history,
+    );
+  };
+  const first = await (await render(1)).text();
+  assert.match(first, /Download JSON 6/);
+  assert.match(first, /events=6#event-501/);
+  assert.match(first, /events=2#events/);
+  assert.doesNotMatch(first, /late failure/);
+  const last = await (await render(6)).text();
+  assert.match(last, /late failure/);
+  assert.match(last, /events=5#events/);
+  assert.doesNotMatch(last, /id="event-500"/);
+  assert.equal((await render(7)).status, 400);
+});
+test("journal export links and pages agree at UTF-8 byte boundaries", () => {
+  using db = database();
+  const { history } = db;
+  const text = "ą".repeat(280_000);
+  for (let i = 0; i < 3; i++) history.record(job.id, { kind: "sent", text });
+  const message = history.message(job.id);
+  assert.ok(message);
+  assert.deepEqual(history.downloads(job.id), [0, 1, 2]);
+  assert.equal(message.page(0).next, 1);
+  assert.equal(message.page(1).next, 2);
+  assert.equal(message.page(2).next, null);
 });
 test("task counts use the latest outcome and keep decisions separate from failures", async () => {
   const { tasks } = fixture();

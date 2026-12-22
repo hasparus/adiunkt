@@ -9,7 +9,7 @@ import type { Inspect } from "../preview.ts";
 import { digest } from "../auth.ts";
 import { usage, type Usage } from "../meter.ts";
 import { allowance, fresh } from "./fresh.ts";
-import { inspectMessage, messages, selection, type History } from "./inspect.ts";
+import { inspectMessage, readMessage, selection, type History } from "./inspect.ts";
 import { run } from "./runner.ts";
 import { virtual } from "./virtual.ts";
 
@@ -70,14 +70,9 @@ export function trials(
       (a, b) => b.created - a.created,
     );
   }
-  async function source(
-    url: URL,
-    task: string,
-    { message, from }: Pick<Trial, "message" | "from">,
-  ) {
-    const session = await messages(original, agent, url, task);
-    const part = session.parts.find((p) => p.events[0]?.seq === message);
-    const trace = part && inspectMessage(part);
+  function source(task: string, { message, from }: Pick<Trial, "message" | "from">) {
+    const part = original.message(task, message);
+    const trace = part && inspectMessage(readMessage(agent, part));
     if (!trace || trace.points.some((p) => p.repository && p.repository !== repository))
       return null;
     if (from === "email" ? !trace.initial?.base : !trace.points.some((p) => p.seq === from))
@@ -89,8 +84,7 @@ export function trials(
     if (!data.success) return new Response(null, { status: 400 });
     const { task, message, from, nonce } = data.data;
     const url = new URL(req.url);
-    if (!(await source(url, task, data.data).catch(() => null)))
-      return new Response(null, { status: 400 });
+    if (!source(task, data.data)) return new Response(null, { status: 400 });
     const id = await digest(task + nonce);
     const path = key(task, id);
     const existing = kv.get<Trial>(path);
@@ -147,7 +141,7 @@ export function trials(
     };
     let step = "Loading the recorded message";
     try {
-      const t = await source(new URL("https://review.invalid"), task, item);
+      const t = source(task, item);
       if (!t || !options.key) throw new Error("Unavailable");
       const from = item.from === "email" ? undefined : item.from;
       const inspect = options.preview;
