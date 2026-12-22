@@ -11,6 +11,7 @@ import { Workflow, type Service } from "../workflow.ts";
 
 export type Inputs = Pick<Service, "ask" | "inspect"> & {
   git: Pick<Service["git"], "snapshot" | "propose">;
+  config?: Pick<Point, "local" | "repository" | "prOnly">;
   remaining?: () => number;
 };
 export class Playback extends Context.Service<Playback, Inputs>()("adiunkt/Playback") {}
@@ -91,7 +92,7 @@ export const run = Effect.fn("adiunkt.replay")(function* (t: Trace, from?: numbe
   const point = from === undefined ? undefined : t.points.find((p) => p.seq === from);
   if (from !== undefined && !point)
     return yield* Effect.fail(new Error("Select a verification checkpoint"));
-  const config = point ?? t.points[0];
+  const config = adapter.config ?? point ?? t.points[0];
   const job = {
     ...t.received,
     id: t.task,
@@ -157,7 +158,7 @@ export const run = Effect.fn("adiunkt.replay")(function* (t: Trace, from?: numbe
     if (result === "ignore") return yield* Effect.fail(new Error("Stale checkpoint"));
     return {
       from: from ?? "email",
-      reconstructed: config?.reconstructed ?? false,
+      reconstructed: point?.reconstructed ?? false,
       stages,
       errors,
       unused: adapter.remaining?.(),

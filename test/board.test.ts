@@ -174,9 +174,9 @@ test("session exports preserve ordering and isolate tasks without leaking access
   await tasks.accept(job);
   const dashboard = await debuggerPage(path, "poppy", ["poppy"], tasks.cards(), history);
   const html = await dashboard.text();
-  assert.match(html, /Pobierz JSON 2/);
+  assert.match(html, /Download JSON 2/);
   assert.match(html, /&amp;after=100/);
-  assert.match(html, /Wiadomość 2/);
+  assert.match(html, /Message 2/);
   assert.match(html, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script>|another task|#[a-f0-9]{48}/);
   db.close();

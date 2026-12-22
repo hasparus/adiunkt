@@ -8,11 +8,11 @@ import { recorded, run } from "./runner.ts";
 import { page, segment, thread, type Trace } from "./trace.ts";
 
 export const groups = {
-  complete: "Zakończone",
-  failed: "Nieudane",
-  blocked: "Wstrzymane",
-  open: "W toku",
-  rejected: "Odrzucone",
+  complete: "Completed",
+  failed: "Failed",
+  blocked: "Blocked",
+  open: "Open",
+  rejected: "Rejected",
 };
 export const filters = z.enum(["complete", "failed", "blocked", "open", "rejected"]);
 const group: Record<Stage, keyof typeof groups> = {
@@ -89,6 +89,10 @@ export const selection = z.object({
     .regex(/^[a-f0-9]{64}$/)
     .optional(),
   message: sequence.optional(),
+  trial: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   from: z.union([z.literal("email"), sequence]).optional(),
   filter: filters.optional(),
   offset: z.coerce.number().int().nonnegative().default(0),
