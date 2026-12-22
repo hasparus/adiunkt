@@ -5,10 +5,16 @@ import type { Card, Stage } from "../board.ts";
 import type { Trace } from "./trace.ts";
 import type { Trial, Trials } from "./trials.ts";
 
+import { random } from "../auth.ts";
+import { Handoff, clipboard } from "./handoff.tsx";
 import {
   compare,
+  duration,
+  metrics,
+  problem,
   groups,
   filters,
+  forkStart,
   inspectMessage,
   messages,
   overview,
@@ -70,11 +76,6 @@ function simulated(stage: string) {
   if (stage === "done") return "Reply drafted";
   return names.get(stage) ?? stage;
 }
-function duration(ms: number) {
-  if (ms > 0 && ms < 1000) return ms + " ms";
-  const s = Math.round(ms / 1000);
-  return s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s";
-}
 function unpack(value: string | undefined) {
   if (value === undefined) return null;
   try {
@@ -83,14 +84,6 @@ function unpack(value: string | undefined) {
   } catch {
     return value;
   }
-}
-function problem({ event }: Row) {
-  return (
-    event.kind === "error" ||
-    event.kind === "inspect_failed" ||
-    event.result === "failed" ||
-    event.sent === false
-  );
 }
 function EventRow({ row, draft }: { row: Row; draft: boolean }) {
   const { event, seq, at } = row;
@@ -205,24 +198,6 @@ function LiveReplay({ trace, trials, seq }: { trace: Trace; trials: Trials; seq:
       </p>
     </section>
   );
-}
-const modelUsage = z.object({ calls: z.int(), nano: z.int(), missing: z.int() });
-function metrics(events: Row[]) {
-  const turns = events.filter((e) => e.event.kind === "turn");
-  const values = turns.map((e) => modelUsage.safeParse(e.event.usage).data);
-  const ms = turns.map((e) => z.number().safeParse(e.event.ms).data);
-  const previews = events.filter(
-    (e) => e.event.kind === "inspect" || e.event.kind === "inspect_failed",
-  );
-  return {
-    calls: values.every((v) => v !== undefined) ? values.reduce((sum, v) => sum + v.calls, 0) : "—",
-    cost: values.every((v) => v?.missing === 0)
-      ? "$" + (values.reduce<number>((sum, v) => sum + (v?.nano ?? 0), 0) / 1e9).toFixed(4)
-      : "—",
-    time: ms.every((v) => v !== undefined) ? duration(ms.reduce((sum, v) => sum + v, 0)) : "—",
-    previews: previews.length,
-    errors: events.filter(problem).length,
-  };
 }
 type Sample = Awaited<ReturnType<typeof messages>>;
 function TrialResult({
@@ -450,6 +425,7 @@ export async function debuggerPage(
       : null;
   const href = selected ? taskLink(selected) + "&message=" + seq : "";
   const refresh = chosen && active(chosen) && Date.now() - chosen.created < 900_000;
+  const nonce = random();
   const html = renderToStaticMarkup(
     <main>
       <header>
@@ -470,6 +446,7 @@ export async function debuggerPage(
         ) : (
           <strong>{agent}</strong>
         )}
+        <a href="?mcp=access">MCP access</a>
         <a href={"/admin?edit=" + agent}>Inboxes</a>
       </header>
       <Stats cards={cards} counts={counts} filter={filter} />
@@ -542,6 +519,15 @@ export async function debuggerPage(
                 </div>
                 <div data-slot="reader">
                   <Conversation message={current} />
+                  {seq && (
+                    <Handoff
+                      agent={agent}
+                      task={selected.id}
+                      message={seq}
+                      trial={trial}
+                      checkpoint={chosen ? forkStart(sample?.parts[0], chosen.from) : checkpoint}
+                    />
+                  )}
                   {runs.length > 0 && (
                     <section data-slot="runs">
                       <h2>
@@ -591,14 +577,20 @@ export async function debuggerPage(
       (refresh ? '<meta http-equiv="refresh" content="4">' : "") +
       "<body>" +
       html +
-      "</body></html>",
+      '<script nonce="' +
+      nonce +
+      '">' +
+      clipboard +
+      "</script></body></html>",
     {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "private, no-store",
         "Referrer-Policy": "same-origin",
         "Content-Security-Policy":
-          "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+          "default-src 'none'; script-src 'nonce-" +
+          nonce +
+          "'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       },
     },
   );

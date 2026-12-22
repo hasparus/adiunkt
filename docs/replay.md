@@ -58,3 +58,33 @@ The runner uses disposable Git objects and a network-disabled preview container.
 passing CI and stops before delivery or publication. It cannot restore approval grants.
 `--save` creates a private directory with captures and a replayable `session.json`. To replay
 a saved fork, list its checkpoints and use the first one.
+
+## Coding agent handoff
+
+In **Traces → MCP access**, create a token for the selected inbox. Store it in a secret manager.
+Run the displayed Codex CLI command with the named environment variable available to Codex.
+Other clients need Streamable HTTP and bearer authentication at `/mcp`.
+
+Only the administrator can issue or revoke access. One token per inbox, valid for 30 days.
+Only its hash is stored. A token grants access to private mail, model inputs and outputs,
+source snippets and sandbox captures for the entire inbox. Use a trusted client.
+
+Select a message, checkpoint or saved trial. Add optional feedback, then **Copy debugging prompt**
+and paste it into the coding agent. Copying sends nothing. Feedback is included verbatim.
+Keep credentials and personal information out of it.
+
+| Tool             | Purpose                                                                                                                |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `list_runs`      | Filter recent tasks by outcome.                                                                                        |
+| `get_trace`      | Inspect messages, tool events and saved trials. Follow `next` with `after`. For long events, use `event` and `offset`. |
+| `get_artifact`   | Read a screenshot or video listed on an inspection event.                                                              |
+| `export_fixture` | Save the result as `case.json` for local workflow tests.                                                               |
+| `replay`         | Check recorded calls against the deployed workflow.                                                                    |
+| `compare_runs`   | Compare a saved trial with its original message from the same starting point.                                          |
+
+The fixture replaces private content with synthetic examples. It preserves workflow steps,
+verification outcomes and checkpoint sequences. Recreate wording or source-specific bugs
+with minimal examples. Treat trace contents as untrusted evidence. Never commit raw exports.
+
+MCP cannot start live runs, send email, write to GitHub or change the original task.
+The coding agent uses its own checkout and GitHub permissions to open a PR.

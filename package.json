@@ -30,6 +30,7 @@
     "@earendil-works/pi-durable": "~1.10.0",
     "@earendil-works/pi-schema": "~1.10.0",
     "@hugeicons/core-free-icons": "^4.5.0",
+    "@modelcontextprotocol/server": "2.4.0",
     "@ramka/react": "^0.1.1",
     "@simplewebauthn/server": "13",
     "agents": "^0.36.0",

@@ -49,6 +49,11 @@ export default {
   ...handler,
   async fetch(req, env) {
     const path = new URL(req.url).pathname;
+    if (path === "/mcp") {
+      const client = new Request(req);
+      client.headers.set("Host", new URL(client.url).host);
+      return handler.fetch(client, env);
+    }
     if (path === "/archive" || path === "/package") {
       try {
         if (path === "/archive")

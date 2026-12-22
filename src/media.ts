@@ -1,7 +1,8 @@
 import { z } from "zod";
 
+export const captureId = z.string().regex(/^[1-6]\.(jpg|webm)$/);
 export const attachment = z.strictObject({
-  id: z.string().regex(/^[1-6]\.(jpg|webm)$/),
+  id: captureId,
   label: z.string().trim().min(1).max(80),
 });
 export type Attachment = z.infer<typeof attachment>;

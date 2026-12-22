@@ -97,3 +97,40 @@ export const selection = z.object({
   filter: filters.optional(),
   offset: z.coerce.number().int().nonnegative().default(0),
 });
+
+export function duration(ms: number) {
+  if (ms > 0 && ms < 1000) return ms + " ms";
+  const s = Math.round(ms / 1000);
+  return s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s";
+}
+export function problem({ event }: Row) {
+  return (
+    event.kind === "error" ||
+    event.kind === "inspect_failed" ||
+    event.result === "failed" ||
+    event.sent === false
+  );
+}
+const modelUsage = z.object({ calls: z.int(), nano: z.int(), missing: z.int() });
+export function metrics(events: Row[]) {
+  const turns = events.filter((e) => e.event.kind === "turn");
+  const values = turns.map((e) => modelUsage.safeParse(e.event.usage).data);
+  const ms = turns.map((e) => z.number().safeParse(e.event.ms).data);
+  const previews = events.filter(
+    (e) => e.event.kind === "inspect" || e.event.kind === "inspect_failed",
+  );
+  return {
+    calls: values.every((v) => v !== undefined) ? values.reduce((sum, v) => sum + v.calls, 0) : "—",
+    cost: values.every((v) => v?.missing === 0)
+      ? "$" + (values.reduce<number>((sum, v) => sum + (v?.nano ?? 0), 0) / 1e9).toFixed(4)
+      : "—",
+    time: ms.every((v) => v !== undefined) ? duration(ms.reduce((sum, v) => sum + v, 0)) : "—",
+    previews: previews.length,
+    errors: events.filter(problem).length,
+  };
+}
+
+export function forkStart(part: Message | undefined, from: "email" | number | undefined) {
+  if (from && from !== "email")
+    return part?.events.find((row) => row.event.kind === "checkpoint")?.seq;
+}

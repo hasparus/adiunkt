@@ -30,6 +30,8 @@ import { confirmCaptures } from "./preview.ts";
 import { validateEdits, receive, type Job } from "./project.ts";
 import { preamble } from "./prompts.ts";
 import { debuggerPage } from "./replay/dashboard.tsx";
+import { accessPage, authorized, bearer } from "./replay/handoff.tsx";
+import { debugMcp } from "./replay/mcp.ts";
 import { trials, type TrialJob } from "./replay/trials.ts";
 import { renderReview as renderPage } from "./review.tsx";
 import { picture } from "./shots.ts";
@@ -37,6 +39,11 @@ import { tools } from "./tools.ts";
 import { inspectReview, type CheckInput } from "./verification.ts";
 import { Workflow, blockedMessage } from "./workflow.ts";
 
+const unauthorized = () =>
+  new Response(null, {
+    status: 401,
+    headers: { "WWW-Authenticate": 'Bearer realm="adiunkt"', "Cache-Control": "no-store" },
+  });
 const deny = () => new Response("Odmowa dostępu", { status: 403 });
 type Message = (Job | Notice) & { inbox?: string };
 export { DevServer, Packages } from "./dev-server.ts";
@@ -504,6 +511,18 @@ class Adiunkt extends DurableObject<Env> {
   async identity(req: Request) {
     return identity(req, this.env, this.ctx.storage);
   }
+  async mcp(account: Inbox, req: Request) {
+    this.bind(account);
+    if (!(await authorized(req, this.ctx.storage.kv, this.admin))) return unauthorized();
+    return debugMcp(req, {
+      agent: this.agent,
+      cards: this.tasks.cards,
+      history: this.history,
+      trials: this.trials,
+      trialScope: (id) => this.trialScope(id),
+      capture: async (scope, id) => this.env.DevServer.getByName(scope).encoded(id),
+    });
+  }
   async web(account: Inbox, req: Request, viewer: Viewer | null) {
     const user = viewer?.email ?? null;
     this.bind(account);
@@ -513,6 +532,8 @@ class Adiunkt extends DurableObject<Env> {
     if (url.pathname === "/traces/" + this.agent) {
       if (!viewer && req.method === "GET") return loginPage(false, this.agent);
       if (!viewer || !admin) return deny();
+      if (url.searchParams.get("mcp") === "access")
+        return accessPage(req, this.ctx.storage.kv, this.admin, this.agent);
       const runs = this.trials;
       if (req.method === "POST")
         return this.replayKey
@@ -710,9 +731,22 @@ const handler = {
       else m.retry({ delaySeconds: 30 });
     }
   },
-  async fetch(req, env) {
+  async fetch(req: Request, env) {
     const url = new URL(req.url);
     if (url.origin !== env.ORIGIN || !["GET", "POST"].includes(req.method)) return deny();
+    if (url.pathname === "/mcp") {
+      const origin = req.headers.get("Origin");
+      if (origin !== null && origin !== env.ORIGIN) return deny();
+      if (req.method !== "POST")
+        return new Response(null, { status: 405, headers: { Allow: "POST" } });
+      if (Number(req.headers.get("Content-Length")) > 65_536)
+        return new Response(null, { status: 413 });
+      const agent = bearer(req)?.[2];
+      if (!agent) return unauthorized();
+      const account = await env.GITHUB.lookup(agent);
+      if (!account?.active) return unauthorized();
+      return env.Inboxes.getByName(objectName(account)).mcp(account, req);
+    }
     if (req.method === "POST") {
       const size = Number(req.headers.get("Content-Length"));
       if (

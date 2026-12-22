@@ -426,7 +426,18 @@ test("the debugger submits the selected message with a same-origin POST", async 
     if (route.request().method() === "POST") await route.fulfill({ status: 204 });
     else await route.fulfill({ headers: Object.fromEntries(response.headers), body });
   });
+  await page
+    .context()
+    .grantPermissions(["clipboard-read", "clipboard-write"], { origin: url.origin });
   await page.goto(url.href);
+  await page.getByLabel("Feedback").fill("Recover without asking me to retry.");
+  await page.getByRole("button", { name: "Copy debugging prompt" }).click();
+  await page.getByText("Copied", { exact: true }).waitFor({ timeout: 3000 });
+  const prompt = z.string().parse(await page.evaluate("navigator.clipboard.readText()"));
+  assert.ok(prompt.includes(task));
+  assert.match(prompt, /"message":1/);
+  assert.match(prompt, /Recover without asking me/);
+  assert.doesNotMatch(prompt, /Add share button|Sharing|Bearer/);
   const [request] = await Promise.all([
     page.waitForRequest((r) => r.method() === "POST"),
     page.getByRole("button", { name: "Run live" }).click(),

@@ -14,7 +14,8 @@ import { usage } from "../src/meter.ts";
 import { inspection } from "../src/preview.ts";
 import { allowance, live } from "../src/replay/live.ts";
 import { recorded, run } from "../src/replay/runner.ts";
-import { trace, page } from "../src/replay/trace.ts";
+import { fixture as synthetic } from "../src/replay/synthetic.ts";
+import { trace, page, thread } from "../src/replay/trace.ts";
 import { capped } from "../src/replay/trials.ts";
 import { virtual } from "../src/replay/virtual.ts";
 
@@ -91,7 +92,7 @@ async function playback(t: ReturnType<typeof trace>, from?: number) {
 }
 
 test("replay and a checkpoint retain screenshot-only repairs on one PR", async () => {
-  const t = fixture([
+  const events = [
     received,
     entry,
     first,
@@ -105,7 +106,8 @@ test("replay and a checkpoint retain screenshot-only repairs on one PR", async (
       review: { ...review, attempt: 2, media: { scope: "flower:" + task, items: attachments } },
     },
     { kind: "verification", head, attempt: 2, result: { status: "passed" } },
-  ]);
+  ];
+  const t = fixture(events);
   const before = structuredClone(t);
   for (const from of [undefined, 3, 6]) {
     const result = await playback(t, from);
@@ -117,6 +119,29 @@ test("replay and a checkpoint retain screenshot-only repairs on one PR", async (
     assert.doesNotMatch(result.email, /harness|Astro/i);
   }
   assert.deepEqual(t, before);
+  const message = thread([
+    {
+      agent: "flower",
+      version: 1,
+      next: null,
+      events: events.map((event, i) => ({ seq: i + 1, task, event })),
+    },
+  ])[0];
+  assert.ok(message);
+  const example = synthetic(message);
+  assert.doesNotMatch(
+    JSON.stringify(example),
+    /udostępniania|harness|Astro|telefon|flower|owner|gotowe/,
+  );
+  for (const start of [undefined, 3, 6]) {
+    const replay = await playback(trace([example]), start);
+    assert.equal(replay.stage, "ready");
+    assert.equal(replay.unused, 0);
+    assert.deepEqual(
+      replay.attachments.map((item) => item.id),
+      ["1.jpg", "2.jpg"],
+    );
+  }
 });
 
 test("checkpoint removes authority and replay never mails the auditor's notes", async () => {
