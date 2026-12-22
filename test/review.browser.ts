@@ -8,6 +8,7 @@ import { z } from "zod";
 
 import { boardPage } from "../src/board-page.tsx";
 import { usage } from "../src/meter.ts";
+import { debuggerPage } from "../src/replay/dashboard.tsx";
 import { renderReview } from "../src/review.tsx";
 
 const gallery = await readFile("dist/gallery/gallery.js");
@@ -370,4 +371,70 @@ test("the rendered decision forms work without JavaScript", async (t) => {
     await page.locator('button[value="' + choice + '"]').click();
     assert.equal((await sent).postData(), "head=" + head + "&choice=" + choice);
   }
+});
+
+test("the debugger submits the selected message with a same-origin POST", async (t) => {
+  const browser = await chromium.launch(
+    executablePath ? { executablePath } : { channel: "chrome" },
+  );
+  t.after(async () => browser.close());
+  const page = await browser.newPage(devices["iPhone 13"]);
+  const url = new URL("https://example.org/traces/agent");
+  const task = "b".repeat(64);
+  const card = {
+    id: task,
+    subject: "Sharing",
+    created: 1,
+    updated: 1,
+    stage: "failed" as const,
+    elapsed: 100,
+    usage: usage(),
+    attempts: 1,
+  };
+  const history = {
+    read: () =>
+      Response.json({
+        agent: "agent",
+        version: 1,
+        next: null,
+        events: [
+          {
+            seq: 1,
+            task,
+            event: { kind: "received", subject: card.subject, text: "Add share button." },
+          },
+          {
+            seq: 2,
+            task,
+            event: {
+              kind: "turn",
+              input: JSON.stringify({ mode: "task", base: "a".repeat(40) }),
+              answer: null,
+            },
+          },
+        ],
+      }),
+  };
+  const response = await debuggerPage(url, "agent", ["agent"], [card], history, {
+    enabled: true,
+    local: true,
+    list: () => [],
+    history,
+  });
+  const body = await response.text();
+  await page.route(url.href, async (route) => {
+    if (route.request().method() === "POST") await route.fulfill({ status: 204 });
+    else await route.fulfill({ headers: Object.fromEntries(response.headers), body });
+  });
+  await page.goto(url.href);
+  const [request] = await Promise.all([
+    page.waitForRequest((r) => r.method() === "POST"),
+    page.getByRole("button", { name: "Run live" }).click(),
+  ]);
+  assert.equal(request.headers().origin, url.origin);
+  const form = new URLSearchParams(request.postData() ?? "");
+  assert.equal(form.get("task"), task);
+  assert.equal(form.get("from"), "email");
+  assert.equal(form.get("message"), "1");
+  assert.ok(z.uuid().safeParse(form.get("nonce")).success);
 });

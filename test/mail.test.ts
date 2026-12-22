@@ -55,7 +55,7 @@ function github(events: string[], agent: string) {
         repository_selection: "selected",
         suspended_at: null,
       });
-    if (route === "/commits/main")
+    if (route === "/commits/main" || route === "/commits/" + base)
       return Response.json({ sha: base, commit: { tree: { sha: tree } } });
     if (route === "/git/trees/" + tree)
       return Response.json({ truncated: false, tree: [{ path, mode: "100644" }] });
@@ -281,6 +281,9 @@ for (const [agent, policy] of paid ? smoke : scripted)
       const inputs: string[] = [];
       const errors: unknown[] = [];
       let sends = 0;
+      const trialInputs: string[] = [];
+      let replaying = false;
+      let missingRevision = false;
       let installed = agent !== "new-inbox";
 
       async function outbound(request: Request) {
@@ -308,6 +311,17 @@ for (const [agent, policy] of paid ? smoke : scripted)
             return Response.json({ messageId: "out-" + outbox.length + "@example.org" });
           }
           if (request.url === "https://api.deepseek.com/chat/completions") {
+            if (replaying) {
+              trialInputs.push(await request.text());
+              if (trialInputs.length === 1) return stream({ path });
+              if (trialInputs.length === 2)
+                return stream({
+                  message: summary,
+                  pullRequest: metadata,
+                  changes: [{ path, before, after }],
+                });
+              return stream({ pass: true, impact: "routine", feedback: "" });
+            }
             inputs.push(await request.text());
             events.push("deepseek");
             if (paid) {
@@ -350,6 +364,9 @@ for (const [agent, policy] of paid ? smoke : scripted)
             return stream({ message: "Na stronie produktu.", changes: [] });
           }
           const repo = "https://api.github.com/repos/" + repository;
+          if (replaying) assert.equal(request.method, "GET");
+          if (missingRevision && request.url.endsWith("/commits/" + base))
+            return new Response(null, { status: 404 });
           if (request.url === repo || request.url.startsWith(repo + "/")) return await git(request);
           throw new Error("Unexpected request " + request.url);
         } catch (error) {
@@ -508,6 +525,99 @@ for (const [agent, policy] of paid ? smoke : scripted)
       const recordedTask = segment(reply);
       const checkpoint = recordedTask.points[0]?.seq;
       assert.ok(checkpoint);
+      const dashboard = root + "/traces/" + agent;
+      assert.equal((await read(dashboard)).status, 403);
+      const task = dashboard + "?task=" + id;
+      const beforeReplay = [...events];
+      const debug = await read(task, cookie);
+      assert.equal(debug.status, 200);
+      assert.match(debug.headers.get("Cache-Control") ?? "", /no-store/);
+      assert.equal(debug.headers.get("Referrer-Policy"), "same-origin");
+      const htmlTrace = await debug.text();
+      assert.match(htmlTrace, /Message 2/);
+      assert.ok(htmlTrace.includes("From checkpoint #" + checkpoint));
+      assert.equal((await read(task + "&from=999999", cookie)).status, 400);
+      for (const from of ["email", checkpoint]) {
+        const response = await read(task + "&from=" + from, cookie);
+        assert.equal(response.status, 200);
+        assert.match(await response.text(), /Reply matches original/);
+      }
+      const update = async (url: string, body: string, session = editor) =>
+        mf.dispatchFetch(url, {
+          method: "POST",
+          redirect: "manual",
+          headers: {
+            origin: root,
+            "Content-Type": "application/x-www-form-urlencoded",
+            cookie: session,
+          },
+          body,
+        });
+      {
+        replaying = true;
+        const message = String(reply.events[0]?.seq);
+        const submit = async (from: string, nonce: string, session = cookie) =>
+          update(
+            dashboard,
+            new URLSearchParams({ task: id, from, message, nonce }).toString(),
+            session,
+          );
+        assert.equal((await submit("email", crypto.randomUUID(), editor)).status, 403);
+        assert.equal((await submit("99999", crypto.randomUUID())).status, 400);
+        for (const from of ["email", String(checkpoint)]) {
+          const nonce = crypto.randomUUID();
+          const response = await submit(from, nonce);
+          assert.equal(response.status, 303);
+          const location = response.headers.get("location")?.split("#")[0];
+          assert.ok(location?.includes("trial=") && location);
+          if (!location) throw new Error("Missing redirect");
+          assert.equal(
+            (await submit(from, nonce)).headers.get("location"),
+            response.headers.get("location"),
+          );
+          await t.waitFor(
+            async () => {
+              const result = await (await read(location, cookie)).text();
+              assert.ok(
+                result.includes("Live events") &&
+                  result.includes("Draft reply") &&
+                  !result.includes('http-equiv="refresh"'),
+                result.slice(-550),
+              );
+            },
+            { timeout: 10_000 },
+          );
+          const download = location + "&file=json";
+          assert.equal((await read(download)).status, 403);
+          const output = sessionPage.parse(await (await read(download, cookie)).json());
+          assert.notEqual(output.events[0]?.task, id);
+          assert.equal(
+            output.events.at(-1)?.event.stage,
+            policy === "pull-request" ? "pr" : "ready",
+          );
+          assert.equal(
+            output.events.filter((e) => e.event.kind === "turn").length,
+            from === "email" ? 2 : 1,
+          );
+        }
+        missingRevision = true;
+        const failed = await submit("email", crypto.randomUUID());
+        const failedUrl = failed.headers.get("location")?.split("#")[0];
+        assert.ok(failedUrl);
+        await t.waitFor(async () => {
+          const html = await (await read(failedUrl, cookie)).text();
+          assert.ok(html.includes("GitHub 404"));
+        });
+        missingRevision = false;
+        assert.equal(trialInputs.length, 4);
+        assert.match(trialInputs[0] ?? "", /UNO, Udostępnij/);
+        assert.match(trialInputs[2] ?? "", /Udostępnij/);
+        assert.match(trialInputs[3] ?? "", /Udostępnij/);
+        replaying = false;
+      }
+      assert.deepEqual(events, beforeReplay);
+      const unchanged = await read(root + "/sessions/" + agent + "?task=" + id, cookie);
+      assert.deepEqual(thread([sessionPage.parse(await unchanged.json())]), messages);
       for (const seq of [undefined, checkpoint]) {
         const replay = await Effect.runPromise(
           run(recordedTask, seq).pipe(Effect.provide(recorded(recordedTask, seq))),
@@ -565,17 +675,6 @@ for (const [agent, policy] of paid ? smoke : scripted)
         assert.match(inputs[6] ?? "", /permission:/);
         assert.doesNotMatch(inputs[6] ?? "", /Pisz krótko|interpret:|pullRequest/);
       } else assert.ok(!events.includes("merge"));
-      const update = async (url: string, body: string, session = editor) =>
-        mf.dispatchFetch(url, {
-          method: "POST",
-          redirect: "manual",
-          headers: {
-            origin: root,
-            "Content-Type": "application/x-www-form-urlencoded",
-            cookie: session,
-          },
-          body,
-        });
       const single = await read(preferences);
       assert.equal(single.status, 200);
       const html = await single.text();

@@ -9,10 +9,14 @@ import { test } from "node:test";
 import type { Entry } from "../src/journal.ts";
 
 import { snapshot } from "../src/checkpoint.ts";
+import { budget } from "../src/deepseek.ts";
 import { usage } from "../src/meter.ts";
+import { inspection } from "../src/preview.ts";
 import { allowance, live } from "../src/replay/live.ts";
 import { recorded, run } from "../src/replay/runner.ts";
 import { trace, page } from "../src/replay/trace.ts";
+import { capped } from "../src/replay/trials.ts";
+import { virtual } from "../src/replay/virtual.ts";
 
 const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const head = "c".repeat(40);
@@ -230,4 +234,83 @@ test("the replay budget holds reservations for calls with missing usage", () => 
   }, /Invalid/);
   ledger.settle(ledger.reserve(), 200_000_000);
   assert.throws(() => ledger.reserve(), /exhausted/);
+});
+
+test("a fork previews repairs on the pinned PR revision and keeps the original files intact", async () => {
+  const path = "src/product.ts";
+  const repo = virtual(
+    {
+      async snapshot(version) {
+        assert.equal(version, head);
+        return { base: head, tree: head, paths: [path] };
+      },
+      async read(version, file) {
+        assert.equal(file, path);
+        return version === base ? "old" : "new";
+      },
+      async diff(from, to) {
+        assert.equal(from, base);
+        assert.equal(to, head);
+        return "-old\n+new";
+      },
+    },
+    head,
+    base,
+    async (version, query) => {
+      assert.equal(version, head);
+      assert.deepEqual(
+        query.changes.map((c) => c.after),
+        ["repaired", "tested"],
+      );
+      return {
+        screenshot: "1.jpg",
+        elements: [],
+        jpeg: "/9j/",
+        pathname: "/",
+        status: 200,
+        errors: 0,
+        overflow: false,
+        blank: false,
+        broken: 0,
+        viteError: false,
+      };
+    },
+  );
+  const revision = await repo.commit(head, [{ path, before: "new", after: "repaired" }]);
+  assert.equal((await repo.snapshot()).base, revision);
+  assert.equal(await repo.read(revision, path), "repaired");
+  assert.equal(await repo.read(base, path), "old");
+  assert.match(await repo.diff(base, revision), /\+new[\s\S]+repaired/);
+  const request = inspection.parse({ changes: [{ path, before: "repaired", after: "tested" }] });
+  await repo.inspect(revision, request);
+  await assert.rejects(repo.inspect(head, request), /Stale/);
+  await assert.rejects(repo.read(revision, ".env"), /Unsupported/);
+  await assert.rejects(
+    repo.commit(revision, [
+      { path, before: "repaired", after: "partial" },
+      { path, before: "missing", after: null },
+    ]),
+    /Ambiguous/,
+  );
+  assert.equal(await repo.read(revision, path), "repaired");
+});
+
+test("live trials share the monthly limit and retain unresolved reservations", async () => {
+  const ledger = new Map<string, number>();
+  const monthly = budget({
+    get: (key) => ledger.get(key),
+    put(key, value) {
+      ledger.set(key, value);
+    },
+  });
+  const run = capped(monthly);
+  const id = await run.reserve();
+  await assert.rejects(run.reserve(), /Replay budget/);
+  await run.settle(id, 500);
+  assert.deepEqual([...ledger.values()], [500]);
+  await assert.rejects(run.settle(id, 500), /Missing reservation/);
+  await run.reserve();
+  await assert.rejects(run.reserve(), /Replay budget/);
+  for (let i = 0; i < 13; i++) await capped(monthly).reserve();
+  await assert.rejects(capped(monthly).reserve(), /Monthly inference/);
 });

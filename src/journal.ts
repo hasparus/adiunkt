@@ -57,15 +57,21 @@ export type Entry =
   | { kind: "receipt"; sent: boolean; messageId?: string | undefined };
 
 type SQL = Pick<SqlStorage, "exec">;
-export function journal(sql: SQL) {
+export function journal(sql: SQL, table: "events" | "trials" = "events") {
   sql.exec(
-    "CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, task TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS " +
+      table +
+      "(seq INTEGER PRIMARY KEY, task TEXT NOT NULL, at INTEGER NOT NULL, body TEXT NOT NULL)",
   );
-  sql.exec("CREATE INDEX IF NOT EXISTS by_task ON events(task,seq)");
+  sql.exec(
+    table === "events"
+      ? "CREATE INDEX IF NOT EXISTS by_task ON events(task,seq)"
+      : "CREATE INDEX IF NOT EXISTS by_run ON trials(task,seq)",
+  );
   function record(id: string, entry: Entry) {
     try {
       const data = serialize(entry);
-      sql.exec("INSERT INTO events(task,at,body) VALUES(?,?,?)", id, Date.now(), data);
+      sql.exec("INSERT INTO " + table + "(task,at,body) VALUES(?,?,?)", id, Date.now(), data);
     } catch {
       console.error({ status: "journal_error", task: id.slice(0, 16) });
     }
@@ -76,7 +82,9 @@ export function journal(sql: SQL) {
     if (!Number.isSafeInteger(after) || after < 0 || (task && !/^[a-f0-9]{64}$/.test(task)))
       return new Response(null, { status: 400 });
     const rows = sql.exec<{ seq: number; task: string; at: number; body: string }>(
-      "SELECT seq,task,at,body FROM events WHERE seq>?" +
+      "SELECT seq,task,at,body FROM " +
+        table +
+        " WHERE seq>?" +
         (task ? " AND task=?" : "") +
         " ORDER BY seq LIMIT 101",
       after,

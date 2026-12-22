@@ -148,7 +148,7 @@ header button{background:none;color:inherit;padding:0}footer{margin-top:24px}inp
 
 nav{justify-content:space-between;padding:12px 0}#switch select{border:0;background:transparent;padding-left:0;margin:0;color:inherit;width:auto}option{color:CanvasText;background:Canvas}.invite{border-top:1px solid var(--line);margin-top:24px}h1{overflow-wrap:anywhere;margin-bottom:8px}small{overflow-wrap:anywhere}
 </style><header><strong>adiunkt</strong><form method="post" action="/logout"><button>wyloguj</button></form></header>
-<nav>${selector(accounts, selected, manage)}${manage && selected ? '<a href="/admin?new=1">+ nowa skrzynka</a>' : ""}</nav>
+<nav>${selector(accounts, selected, manage)}${manage && selected?.active ? '<a href="/traces/' + selected.name + '">traces</a>' : ""}${manage && selected ? '<a href="/admin?new=1">+ nowa skrzynka</a>' : ""}</nav>
 <main><h1>${selected ? selected.name + "@" + domain : "Nowa skrzynka"}</h1>
 ${error ? '<p role="alert">' + error + "</p>" : url.searchParams.has("saved") ? '<p role="status">Zapisano zmiany.</p>' : ""}
 <form method="post" action="${url.pathname}${selected ? "?edit=" + selected.name : "?new=1"}">

@@ -1,6 +1,26 @@
 # Task replay
 
-Download one task from `/sessions/{agent}?task={id}` as an administrator. Supply all pages in order.
+Open **Traces** in the admin inbox settings. Select a message in a task.
+
+- **Recorded replay** runs the current workflow against saved responses. Use it to debug control flow and reply formatting without external calls.
+- **Run live** starts a fresh DeepSeek session from the email or a verification checkpoint. A fork drops old captures and approval grants. The comparison covers events from the selected starting point.
+
+Live runs read the recorded GitHub revision and apply edits in memory. CI success is
+simulated. The runner cannot send email, create a PR or publish. Source, messages and
+captures may go to DeepSeek. Each run has a $0.50 inference limit within the shared
+$5 monthly allowance. Preview containers use their own shared budget.
+
+Run history and exports stay separate from the task. Use **Run JSON** for the CLI.
+Captures expire after 14 days. The admin interface and CLI both use the same workflow,
+model tools and verifier. Local runs use Git and Docker instead of Cloudflare.
+
+Counts use each task’s latest status across the selected inbox. Completed tasks include
+replies, PRs and publications. Errors during a task appear in the timeline, even after a
+successful retry. Check the reply itself for correctness.
+
+## Local replay
+
+Download one task from `/sessions/{agent}?task={id}` as an administrator. Supply all pages in order. For traces longer than five pages, follow each export’s `next` cursor with `&after={next}` until it is null and use the CLI.
 Keep exports, output and screenshots private. They can contain source code and email.
 
 ```sh

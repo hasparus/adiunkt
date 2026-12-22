@@ -29,6 +29,8 @@ import { enabled, inference } from "./model.ts";
 import { confirmCaptures } from "./preview.ts";
 import { validateEdits, receive, type Job } from "./project.ts";
 import { preamble } from "./prompts.ts";
+import { debuggerPage } from "./replay/dashboard.tsx";
+import { trials, type TrialJob } from "./replay/trials.ts";
 import { renderReview as renderPage } from "./review.tsx";
 import { picture } from "./shots.ts";
 import { tools } from "./tools.ts";
@@ -43,7 +45,7 @@ interface Env extends Omit<PreviewEnv, "REPOSITORY"> {
   MIGRATE_INBOX?: string;
   MIGRATE_REPOSITORY?: string;
   Inboxes: DurableObjectNamespace<Adiunkt>;
-  JOBS: Queue<Message>;
+  JOBS: Queue<Message | TrialJob>;
   EMAIL: SendEmail;
   ADMIN_EMAIL: string;
   LIVE: string;
@@ -135,15 +137,48 @@ class Adiunkt extends DurableObject<Env> {
       !this.prOnly,
     );
   }
-  private readonly provider = inference(
-    this.env,
+  private readonly monthly: NonNullable<Parameters<typeof inference>[1]> =
     this.ctx.id.name === original
       ? this.ledger
       : {
           reserve: async () => central(this.env).reserve(),
           settle: async (key, cost) => central(this.env).settle(key, cost),
-        },
-  );
+        };
+  private readonly provider = inference(this.env, this.monthly);
+  private readonly trialHistory = journal(this.ctx.storage.sql, "trials");
+  private get trials() {
+    return trials(
+      this.ctx.storage.kv,
+      this.history,
+      this.trialHistory,
+      this.agent,
+      this.profile.repository,
+    );
+  }
+  private get replayKey() {
+    return this.env.BILLING === "deepseek" ? this.env.DEEPSEEK_API_KEY?.trim() : undefined;
+  }
+  private trialScope(id: string) {
+    return this.agent + ":replay:" + id;
+  }
+  async executeTrial(account: Inbox, job: TrialJob) {
+    this.bind(account);
+    await this.trials.execute(job, {
+      key: this.replayKey,
+      git: this.git,
+      monthly: this.monthly,
+      prOnly: this.prOnly,
+      preview: this.local
+        ? previewTool(
+            { DevServer: this.env.DevServer, REPOSITORY: this.profile.repository },
+            this.trialScope(job.trial),
+            this.git,
+            this.ctx.storage.kv,
+            this.token,
+          )
+        : undefined,
+    });
+  }
   private readonly harness = new PiHarness({
     defaults: {
       model: this.provider.model,
@@ -475,6 +510,44 @@ class Adiunkt extends DurableObject<Env> {
     const { env } = this;
     const url = new URL(req.url);
     const admin = Boolean(this.admin && user === this.admin);
+    if (url.pathname === "/traces/" + this.agent) {
+      if (!viewer && req.method === "GET") return loginPage(false, this.agent);
+      if (!viewer || !admin) return deny();
+      const runs = this.trials;
+      if (req.method === "POST")
+        return this.replayKey
+          ? runs.enqueue(req, async (job) => {
+              await this.env.JOBS.send(job);
+            })
+          : deny();
+      const file = url.searchParams.get("file");
+      if (file) {
+        const id = url.searchParams.get("trial") ?? "";
+        const task = url.searchParams.get("task") ?? "";
+        if (!/^[a-f0-9]{64}$/.test(task) || !runs.list(task).some((r) => r.id === id))
+          return deny();
+        if (file === "json") {
+          url.searchParams.set("task", id);
+          return runs.history.read(this.agent, url);
+        }
+        if (!/^[1-6]\.(jpg|webm)$/.test(file)) return deny();
+        const data = await env.DevServer.getByName(this.trialScope(id)).file(file);
+        return data
+          ? new Response(data, {
+              headers: {
+                "Content-Type": contentType(file),
+                "Cache-Control": "private, no-store",
+                "X-Content-Type-Options": "nosniff",
+              },
+            })
+          : new Response(null, { status: 404 });
+      }
+      return debuggerPage(url, this.agent, viewer.names, this.tasks.cards(), this.history, {
+        ...runs,
+        enabled: Boolean(this.replayKey),
+        local: this.local,
+      });
+    }
     if (url.pathname === "/sessions/" + this.agent)
       return admin && req.method === "GET" ? this.history.read(this.agent, url) : deny();
     if (url.pathname === "/avatar/" + this.agent) {
@@ -627,8 +700,13 @@ const handler = {
         m.retry({ delaySeconds: 900 });
         continue;
       }
-      if (await env.Inboxes.getByName(objectName(account)).run(account, m.body, m.attempts))
+      const inbox = env.Inboxes.getByName(objectName(account));
+      if ("trial" in m.body) {
+        await inbox.executeTrial(account, m.body);
         m.ack();
+        continue;
+      }
+      if (await inbox.run(account, m.body, m.attempts)) m.ack();
       else m.retry({ delaySeconds: 30 });
     }
   },
@@ -659,7 +737,7 @@ const handler = {
     if (identity instanceof Response) return identity;
     if (url.pathname === "/" && !url.search && !identity) return loginPage(false);
     const slug =
-      /^\/(?:sessions|tasks|avatar)\/([^/]+)$/.exec(url.pathname)?.[1] ??
+      /^\/(?:sessions|traces|tasks|avatar)\/([^/]+)$/.exec(url.pathname)?.[1] ??
       url.searchParams.get("inbox") ??
       undefined;
     if (slug !== undefined && !name.safeParse(slug).success) return deny();
@@ -676,5 +754,5 @@ const handler = {
     if (!account?.active || !enabled(env)) return deny();
     return env.Inboxes.getByName(objectName(account)).web(account, req, identity);
   },
-} satisfies ExportedHandler<Env, Message>;
+} satisfies ExportedHandler<Env, Message | TrialJob>;
 export { handler as default };

@@ -6,6 +6,8 @@ import { board, type Card } from "../src/board.ts";
 import { journal, type Entry } from "../src/journal.ts";
 import { usage } from "../src/meter.ts";
 import { receive, type Job } from "../src/project.ts";
+import { debuggerPage } from "../src/replay/dashboard.tsx";
+import { overview } from "../src/replay/inspect.ts";
 
 const origin = "https://mail.example.org";
 const url = origin + "/tasks/poppy";
@@ -145,7 +147,13 @@ test("session exports preserve ordering and isolate tasks without leaking access
   const history = journal({
     exec: (query: string, ...params: string[]) => db.prepare(query).all(...params),
   } as unknown as SqlStorage);
-  for (let i = 0; i < 101; i++)
+  history.record(job.id, {
+    kind: "received",
+    text: job.text,
+    subject: job.subject,
+    message: job.id,
+  });
+  for (let i = 0; i < 100; i++)
     history.record(job.id, { kind: "sent", text: "answer #" + "a".repeat(48) });
   history.record("b".repeat(64), { kind: "sent", text: "another task" });
   const path = new URL(url + "?task=" + job.id);
@@ -156,8 +164,47 @@ test("session exports preserve ordering and isolate tasks without leaking access
   const last = await history.read("poppy", path).text();
   assert.match(last, /"seq":101/);
   assert.doesNotMatch(last, /another task/);
+  history.record(job.id, {
+    kind: "received",
+    text: job.subject,
+    subject: "follow-up",
+    message: "next",
+  });
+  const { tasks } = fixture();
+  await tasks.accept(job);
+  const dashboard = await debuggerPage(path, "poppy", ["poppy"], tasks.cards(), history);
+  const html = await dashboard.text();
+  assert.match(html, /Download JSON 2/);
+  assert.match(html, /&amp;after=100/);
+  assert.match(html, /Message 2/);
+  assert.match(html, /&lt;script&gt;/);
+  assert.doesNotMatch(html, /<script>|another task|#[a-f0-9]{48}/);
   db.close();
 });
+test("task counts use the latest outcome and keep decisions separate from failures", async () => {
+  const { tasks } = fixture();
+  await tasks.accept(job);
+  const [card] = tasks.cards();
+  assert.ok(card);
+  const stages: Card["stage"][] = [
+    "done",
+    "pr",
+    "approve",
+    "reject",
+    "ready",
+    "waiting",
+    "blocked",
+    "failed",
+  ];
+  const cards = stages.map((stage, i) => ({ ...card, id: String(i), stage, attempts: 3 }));
+  const { counts, visible } = overview(cards, "failed");
+  assert.deepEqual(counts, { complete: 3, failed: 1, blocked: 1, open: 2, rejected: 1 });
+  assert.deepEqual(
+    visible.map((item) => item.stage),
+    ["failed"],
+  );
+});
+
 test("an agent has one Unicode emoji on its board and outgoing mail", async () => {
   const { tasks, mails } = fixture();
   assert.throws(() => tasks.avatar("A\r\nTo: bad"));
