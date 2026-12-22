@@ -10,6 +10,7 @@ import { boardPage } from "../src/board-page.tsx";
 import { usage } from "../src/meter.ts";
 import { debuggerPage } from "../src/replay/dashboard.tsx";
 import { renderReview } from "../src/review.tsx";
+import { database } from "./journal.ts";
 
 const gallery = await readFile("dist/gallery/gallery.js");
 const image = Uint8Array.from(
@@ -391,30 +392,24 @@ test("the debugger submits the selected message with a same-origin POST", async 
     usage: usage(),
     attempts: 1,
   };
-  const history = {
-    read: () =>
-      Response.json({
-        agent: "agent",
-        version: 1,
-        next: null,
-        events: [
-          {
-            seq: 1,
-            task,
-            event: { kind: "received", subject: card.subject, text: "Add share button." },
-          },
-          {
-            seq: 2,
-            task,
-            event: {
-              kind: "turn",
-              input: JSON.stringify({ mode: "task", base: "a".repeat(40) }),
-              answer: null,
-            },
-          },
-        ],
-      }),
-  };
+  using db = database();
+  const { history } = db;
+  history.record(task, {
+    kind: "received",
+    message: task,
+    subject: card.subject,
+    text: "Add share button.",
+  });
+  history.record(task, {
+    kind: "turn",
+    input: JSON.stringify({ mode: "task", base: "a".repeat(40) }),
+    answer: null,
+    model: "test",
+    images: 0,
+    ms: 0,
+    system: "",
+    usage: usage(),
+  });
   const response = await debuggerPage(url, "agent", ["agent"], [card], history, {
     enabled: true,
     local: true,

@@ -6,7 +6,7 @@ import type { journal } from "../journal.ts";
 import type { Trial } from "./trials.ts";
 
 import { recorded, run } from "./runner.ts";
-import { page, segment, thread, type Trace } from "./trace.ts";
+import { segment, type thread, type Trace } from "./trace.ts";
 
 export const groups = {
   complete: "Completed",
@@ -38,41 +38,41 @@ export function overview(cards: Card[], filter: string | null) {
   return { counts, visible: visible.sort((a, b) => b.updated - a.updated) };
 }
 
-export type History = Pick<ReturnType<typeof journal>, "read">;
+export type History = Pick<ReturnType<typeof journal>, "message" | "downloads">;
 export type Message = ReturnType<typeof thread>[number];
 export type Row = Message["events"][number];
 
-export function selectRun(parts: Message[], trials: Trial[], message?: number, trial?: string) {
-  const current = message ? parts.find((part) => part.events[0]?.seq === message) : parts.at(-1);
-  const seq = current?.events[0]?.seq;
+type Recording = NonNullable<ReturnType<History["message"]>>;
+
+export function selectRun(current: Recording | null, trials: Trial[], trial?: string) {
+  const seq = current?.seq;
   const runs = trials.filter((run) => run.message === seq);
   const chosen = runs.find((run) => run.id === trial);
-  return { current, seq, runs, chosen };
+  return { seq, runs, chosen };
+}
+
+export function readMessage(agent: string, recording: Recording, page?: number) {
+  let visible: Row[] = [];
+  const events: Row[] = [];
+  const cursors: number[] = [];
+  let after: number | null = 0;
+  while (after !== null) {
+    cursors.push(after);
+    const part = recording.page(after);
+    if (page === cursors.length) visible = part.events;
+    for (const row of part.events) {
+      const { system: _system, metrics: _metrics, request: _request, ...event } = row.event;
+      events.push({ ...row, event });
+    }
+    after = part.next;
+  }
+  return { agent, task: recording.task, events, cursors, visible };
 }
 
 export function baseline(original: Message, from: Trial["from"]) {
   return metrics(
     from === "email" ? original.events : original.events.filter((row) => row.seq >= from),
   );
-}
-
-export async function messages(history: History, agent: string, url: URL, task: string) {
-  const cursor = new URL("/sessions/" + agent, url);
-  cursor.searchParams.set("task", task);
-  const pages = [];
-  const downloads = [];
-  for (let i = 0; i < 5; i++) {
-    downloads.push(cursor.pathname + cursor.search);
-    const response = history.read(agent, cursor);
-    if (!response.ok) throw new Error("Missing session");
-    const part = page.parse(await response.json());
-    if (part.agent !== agent || part.events[0]?.task !== task)
-      throw new Error("Unexpected session");
-    pages.push(part);
-    if (part.next === null) return { parts: thread(pages), downloads };
-    cursor.searchParams.set("after", String(part.next));
-  }
-  throw new Error("Export this session for offline replay");
 }
 
 export function inspectMessage(message: Message) {
@@ -110,6 +110,8 @@ export const selection = z.object({
     .optional(),
   from: z.union([z.literal("email"), sequence]).optional(),
   filter: filters.optional(),
+  events: sequence.default(1),
+  live: sequence.default(1),
   offset: z.coerce.number().int().nonnegative().default(0),
 });
 

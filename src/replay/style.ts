@@ -44,6 +44,8 @@ main>nav [aria-current=true],article>nav [aria-current=true]{background:none;bor
 aside,[data-slot=reader],[data-slot=events]{overflow:auto;min-width:0}
 aside{background:var(--panel);border-right:1px solid var(--line)}
 aside h2,[data-slot=timeline] h2{padding:7px 12px;background:var(--panel);font-size:12px;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:1}
+[data-slot=timeline] h2{flex-wrap:wrap}
+[data-slot=pages]{display:flex;gap:8px;margin-left:auto}
 aside>a,aside p{display:block;padding:7px 12px;color:inherit;border-bottom:1px solid var(--line)}
 aside [aria-current=true]{box-shadow:inset 2px 0 var(--blue)}
 aside b,aside small,summary span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
@@ -52,12 +54,12 @@ aside small{margin-top:1px}
 article{display:flex;flex-direction:column;min-width:0;min-height:0}
 [data-slot=title]{justify-content:space-between;padding:10px 14px 2px}
 [data-slot=title] h2{font-size:15px;overflow-wrap:anywhere;min-width:0}
-[data-slot=exports]{flex:none;white-space:nowrap}
+[data-slot=exports]{max-height:62px;overflow:auto;white-space:nowrap}
 article>p{padding:0 14px 8px}
 [data-slot=split]{grid-template-columns:minmax(0,1fr) clamp(365px,42%,640px);border-top:1px solid var(--line);flex:1}
 article>nav{border:0}
 [data-slot=timeline] h2 a[data-error]{margin-left:auto;font-weight:450;color:var(--bad)}
-[data-event]{border-bottom:1px solid var(--line);scroll-margin-top:36px}[data-event]:target{background:var(--selected)}
+[data-event]{border-bottom:1px solid var(--line);scroll-margin-top:54px}[data-event]:target{background:var(--selected)}
 [data-event] summary{gap:10px;padding:5px 11px;font-size:12px}
 [data-event] summary:before{transform:rotate(-45deg);margin:0 2px}
 [data-event][open] summary{background:var(--selected)}

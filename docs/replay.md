@@ -20,7 +20,7 @@ successful retry. Check the reply itself for correctness.
 
 ## Local replay
 
-Download one task from `/sessions/{agent}?task={id}` as an administrator. Supply all pages in order. For traces longer than five pages, follow each export’s `next` cursor with `&after={next}` until it is null and use the CLI.
+Download one task from `/sessions/{agent}?task={id}` as an administrator. Follow each export’s `next` cursor with `&after={next}` until it is null. Supply all pages to the CLI in order.
 Keep exports, output and screenshots private. They can contain source code and email.
 
 ```sh
@@ -89,6 +89,9 @@ Keep credentials and personal information out of it.
 | `export_fixture` | Save the result as `case.json` for local workflow tests.                                                               |
 | `replay`         | Check recorded calls against the deployed workflow.                                                                    |
 | `compare_runs`   | Compare a saved trial with its original message from the same starting point.                                          |
+
+For a long trace, pass the returned `message` and `next` as `message` and `after` on the next call.
+This keeps the selection stable if another email arrives. Stop when `next` is null.
 
 The fixture replaces private content with synthetic examples. It preserves workflow steps,
 verification outcomes and checkpoint sequences. Recreate wording or source-specific bugs

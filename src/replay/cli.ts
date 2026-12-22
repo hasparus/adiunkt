@@ -5,11 +5,11 @@ import { parseArgs } from "node:util";
 
 import type { Entry } from "../journal.ts";
 
-import { serialize } from "../journal.ts";
+import { eventSchema, serialize } from "../journal.ts";
 import { usage } from "../meter.ts";
 import { allowance, live } from "./live.ts";
 import { recorded, run } from "./runner.ts";
-import { eventSchema, page, thread, segment } from "./trace.ts";
+import { page, thread, segment } from "./trace.ts";
 
 const {
   values,

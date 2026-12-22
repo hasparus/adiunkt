@@ -18,7 +18,7 @@ import {
   filters,
   forkStart,
   inspectMessage,
-  messages,
+  readMessage,
   overview,
   selection,
   type History,
@@ -124,19 +124,55 @@ function EventRow({ row, draft }: { row: Row; draft: boolean }) {
     </details>
   );
 }
-function Timeline({ message, draft = false }: { message: Message; draft?: boolean }) {
-  const errors = message.events.filter(problem);
+function Timeline({
+  message,
+  href,
+  page,
+  draft = false,
+}: {
+  message: ReturnType<typeof readMessage>;
+  href: string;
+  page: number;
+  draft?: boolean;
+}) {
+  const { events, cursors, visible } = message;
+  const errors = events.filter(problem);
+  const first = errors[0];
+  const id = draft ? "live" : "events";
+  const link = (target: number) => href + "&" + id + "=" + target;
+  const errorPage = first ? cursors.findLastIndex((cursor) => cursor < first.seq) + 1 : 0;
   return (
-    <section data-slot="timeline">
+    <section data-slot="timeline" id={id}>
       <h2>
-        {draft ? "Live events" : "Events"} <small>{message.events.length}</small>
-        {errors.length > 0 && (
-          <a data-error="true" href={"#" + (draft ? "live-" : "event-") + errors[0]?.seq}>
+        {draft ? "Live events" : "Events"} <small>{events.length}</small>
+        {first && (
+          <a
+            data-error="true"
+            href={
+              (page === errorPage ? "" : link(errorPage)) +
+              "#" +
+              (draft ? "live-" : "event-") +
+              first.seq
+            }
+          >
             Jump to {errors.length === 1 ? "error" : "first of " + errors.length + " errors"} ↓
           </a>
         )}
+        {cursors.length > 1 && (
+          <span
+            data-slot="pages"
+            role="group"
+            aria-label={draft ? "Live event pages" : "Event pages"}
+          >
+            {page > 1 && <a href={link(page - 1) + "#" + id}>Previous</a>}
+            <span>
+              {page} / {cursors.length}
+            </span>
+            {page < cursors.length && <a href={link(page + 1) + "#" + id}>Next</a>}
+          </span>
+        )}
       </h2>
-      {message.events.map((row) => (
+      {visible.map((row) => (
         <EventRow key={row.seq} row={row} draft={draft} />
       ))}
     </section>
@@ -201,7 +237,28 @@ function LiveReplay({ trace, trials, seq }: { trace: Trace; trials: Trials; seq:
     </section>
   );
 }
-type Sample = Awaited<ReturnType<typeof messages>>;
+function Downloads({
+  cursors,
+  href,
+  label,
+  filename,
+}: {
+  cursors: number[];
+  href: string;
+  label: string;
+  filename: string;
+}) {
+  return cursors.map((after, i) => (
+    <a
+      key={after}
+      href={href + (after ? "&after=" + after : "")}
+      download={filename + "-" + (i + 1) + ".json"}
+    >
+      {label}
+      {cursors.length > 1 ? " " + (i + 1) : ""}
+    </a>
+  ));
+}
 function TrialResult({
   trial,
   original,
@@ -210,6 +267,7 @@ function TrialResult({
   trace,
   href,
   sample,
+  downloads,
 }: {
   trial: Trial;
   original: Message;
@@ -217,9 +275,10 @@ function TrialResult({
   refresh: boolean;
   trace: Trace;
   href: string;
-  sample: Sample | null;
+  sample: Message | null;
+  downloads: number[];
 }) {
-  const events = sample?.parts[0]?.events ?? [];
+  const events = sample?.events ?? [];
   const output = field(events.find((e) => e.event.kind === "sent")?.event.text);
   const label = trial.stage ?? trial.status;
   const changed = output?.replace("https://review.invalid/?", origin + "/?") !== trace.original;
@@ -298,18 +357,12 @@ function TrialResult({
         </>
       )}
       <div data-slot="exports">
-        {(sample?.downloads ?? [""]).map((path, i) => {
-          const after = new URLSearchParams(path.split("?")[1]).get("after");
-          return (
-            <a
-              key={path}
-              href={href + "&file=json" + (after ? "&after=" + after : "")}
-              download={"trial-" + trial.id.slice(0, 8) + "-" + (i + 1) + ".json"}
-            >
-              Run JSON{(sample?.downloads.length ?? 0) > 1 ? " " + (i + 1) : ""}
-            </a>
-          );
-        })}
+        <Downloads
+          cursors={downloads}
+          href={href + "&file=json"}
+          label="Run JSON"
+          filename={"trial-" + trial.id.slice(0, 8)}
+        />
         {trial.files.map((file) => (
           <a key={file} href={href + "&file=" + file} download={file}>
             {file}
@@ -395,21 +448,19 @@ export async function debuggerPage(
   const parsed = selection.safeParse(Object.fromEntries(url.searchParams));
 
   if (!parsed.success) return invalid();
-  const { task, filter, offset, message, from, trial } = parsed.data;
+  const { task, filter, offset, message, from, trial, events, live } = parsed.data;
   const { counts, visible } = overview(cards, filter ?? null);
   const list = visible.slice(offset, offset + limit);
   const selected = task ? cards.find((card) => card.id === task) : list[0];
   if ((task && !selected) || (!task && (message || from))) return invalid();
   const link = (start: number) => "?offset=" + start + (filter ? "&filter=" + filter : "");
   const taskLink = (card: Card) => link(offset) + "&task=" + card.id;
-  const session = selected
-    ? await messages(history, agent, url, selected.id).catch(() => null)
-    : null;
-  const parts = session?.parts ?? [];
-  const { current, seq, runs, chosen } = selectRun(
-    parts,
+  const recording = selected ? history.message(selected.id, message) : null;
+  const starts = recording?.starts ?? [];
+  const current = recording && readMessage(agent, recording, events);
+  const { seq, runs, chosen } = selectRun(
+    recording,
     selected && trials ? trials.list(selected.id) : [],
-    message,
     trial,
   );
   if (message && !current) return invalid();
@@ -422,11 +473,12 @@ export async function debuggerPage(
     return invalid();
   const result = from && trace ? await compare(trace, checkpoint, url.origin) : null;
   if (trial && (!chosen || !task || !message)) return invalid();
-  const sample =
-    chosen && trials
-      ? await messages(trials.history, agent, url, chosen.id).catch(() => null)
-      : null;
+  const saved = chosen && trials ? trials.history.message(chosen.id) : null;
+  const sample = saved && readMessage(agent, saved, live);
+  if (events > (current?.cursors.length ?? 1) || live > (sample?.cursors.length ?? 1))
+    return invalid();
   const href = selected ? taskLink(selected) + "&message=" + seq : "";
+  const timeline = href + (chosen ? "&trial=" + chosen.id : "") + (from ? "&from=" + from : "");
   const refresh = chosen && active(chosen) && Date.now() - chosen.created < 900_000;
   const nonce = random();
   const html = renderToStaticMarkup(
@@ -480,17 +532,12 @@ export async function debuggerPage(
             <div data-slot="title">
               <h2>{selected.subject || "No subject"}</h2>
               <div data-slot="exports">
-                {(session?.downloads ?? ["/sessions/" + agent + "?task=" + selected.id]).map(
-                  (path, i) => (
-                    <a
-                      key={path}
-                      href={path}
-                      download={agent + "-" + selected.id.slice(0, 8) + "-" + (i + 1) + ".json"}
-                    >
-                      Download JSON{(session?.downloads.length ?? 0) > 1 ? " " + (i + 1) : ""}
-                    </a>
-                  ),
-                )}
+                <Downloads
+                  cursors={history.downloads(selected.id)}
+                  href={"/sessions/" + agent + "?task=" + selected.id}
+                  label="Download JSON"
+                  filename={agent + "-" + selected.id.slice(0, 8)}
+                />
               </div>
             </div>
             <p>
@@ -501,13 +548,13 @@ export async function debuggerPage(
                 ? "partial cost"
                 : "≈ $" + (selected.usage.nano / 1e9).toFixed(4)}
             </p>
-            {parts.length > 1 && (
+            {starts.length > 1 && (
               <nav aria-label="Thread">
-                {parts.map((part, index) => (
+                {starts.map((start, index) => (
                   <a
-                    key={part.events[0]?.seq}
-                    aria-current={current === part}
-                    href={taskLink(selected) + "&message=" + part.events[0]?.seq + "#task"}
+                    key={start}
+                    aria-current={seq === start}
+                    href={taskLink(selected) + "&message=" + start + "#task"}
                   >
                     Message {index + 1}
                   </a>
@@ -517,8 +564,19 @@ export async function debuggerPage(
             {current ? (
               <div data-slot="split">
                 <div data-slot="events">
-                  {sample?.parts[0] && <Timeline message={sample.parts[0]} draft />}
-                  <Timeline message={current} />
+                  {sample && (
+                    <Timeline
+                      message={sample}
+                      page={live}
+                      href={timeline + "&events=" + events}
+                      draft
+                    />
+                  )}
+                  <Timeline
+                    message={current}
+                    page={events}
+                    href={timeline + (sample ? "&live=" + live : "")}
+                  />
                 </div>
                 <div data-slot="reader">
                   <Conversation message={current} />
@@ -528,7 +586,7 @@ export async function debuggerPage(
                       task={selected.id}
                       message={seq}
                       trial={trial}
-                      checkpoint={chosen ? forkStart(sample?.parts[0], chosen.from) : checkpoint}
+                      checkpoint={chosen ? forkStart(sample ?? undefined, chosen.from) : checkpoint}
                     />
                   )}
                   {runs.length > 0 && (
@@ -559,6 +617,7 @@ export async function debuggerPage(
                       trace={trace}
                       href={href + "&trial=" + chosen.id}
                       sample={sample}
+                      downloads={trials?.history.downloads(chosen.id) ?? [0]}
                     />
                   )}
                   {trials && trace && seq && <LiveReplay trace={trace} trials={trials} seq={seq} />}
