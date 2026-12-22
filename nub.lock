@@ -17,6 +17,9 @@ importers:
       '@cloudflare/puppeteer':
         specifier: ^2.0.1
         version: 2.0.1
+      '@cloudflare/workers-oauth-provider':
+        specifier: 1.5.0
+        version: 1.5.0
       '@dnd-kit/core':
         specifier: ^6.3.1
         version: 6.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -549,6 +552,9 @@ packages:
     engines: {node: '>=16'}
     cpu: [x64]
     os: [win32]
+
+  '@cloudflare/workers-oauth-provider@1.5.0':
+    resolution: {integrity: sha512-XkvUdpCCW0sOPw7r/G4K9b4A0/Sngutp6fAhBa6syfSkch6wczzIXDyHDEq6Mzm+6SQja2Qt/kThPvZ0bDkWRw==}
 
   '@cloudflare/workers-types@5.20261208.1':
     resolution: {integrity: sha512-ydbxtJZ76JPAYAOsziih9KRqm3V+e7/qdKwPu7hl3yaEbINqwM+QzdzT9Y1o5hhEgUEZANtF2BjCYrFJCZt38w==}
@@ -4339,6 +4345,8 @@ snapshots:
 
   '@cloudflare/workerd-windows-64@1.20261216.1':
     optional: true
+
+  '@cloudflare/workers-oauth-provider@1.5.0': {}
 
   '@cloudflare/workers-types@5.20261208.1': {}
 

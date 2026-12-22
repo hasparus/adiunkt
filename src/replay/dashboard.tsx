@@ -8,6 +8,8 @@ import type { Trial, Trials } from "./trials.ts";
 import { random } from "../auth.ts";
 import { Handoff, clipboard } from "./handoff.tsx";
 import {
+  baseline,
+  selectRun,
   compare,
   duration,
   metrics,
@@ -221,8 +223,7 @@ function TrialResult({
   const output = field(events.find((e) => e.event.kind === "sent")?.event.text);
   const label = trial.stage ?? trial.status;
   const changed = output?.replace("https://review.invalid/?", origin + "/?") !== trace.original;
-  const baseline = original.events.filter((e) => trial.from === "email" || e.seq >= trial.from);
-  const old = metrics(baseline);
+  const old = baseline(original, trial.from);
   const next = metrics(events);
   const outcome = trace.finalStage?.stage;
   return (
@@ -405,7 +406,12 @@ export async function debuggerPage(
     ? await messages(history, agent, url, selected.id).catch(() => null)
     : null;
   const parts = session?.parts ?? [];
-  const current = message ? parts.find((part) => part.events[0]?.seq === message) : parts.at(-1);
+  const { current, seq, runs, chosen } = selectRun(
+    parts,
+    selected && trials ? trials.list(selected.id) : [],
+    message,
+    trial,
+  );
   if (message && !current) return invalid();
   const trace = current ? inspectMessage(current) : null;
   const checkpoint = from === "email" ? undefined : from;
@@ -415,9 +421,6 @@ export async function debuggerPage(
   )
     return invalid();
   const result = from && trace ? await compare(trace, checkpoint, url.origin) : null;
-  const seq = current?.events[0]?.seq;
-  const runs = trials && selected ? trials.list(selected.id).filter((r) => r.message === seq) : [];
-  const chosen = runs.find((r) => r.id === trial);
   if (trial && (!chosen || !task || !message)) return invalid();
   const sample =
     chosen && trials
@@ -519,7 +522,7 @@ export async function debuggerPage(
                 </div>
                 <div data-slot="reader">
                   <Conversation message={current} />
-                  {seq && (
+                  {seq && (!chosen || (sample && !active(chosen))) && (
                     <Handoff
                       agent={agent}
                       task={selected.id}

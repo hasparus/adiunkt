@@ -13,6 +13,7 @@ import { runtime as workerRuntime } from "../cloudflare.config.ts";
 import { digest } from "../src/auth.ts";
 import { run, recorded } from "../src/replay/runner.ts";
 import { page as sessionPage, segment, thread } from "../src/replay/trace.ts";
+import { testDebugClient } from "./debug-client.ts";
 
 const sender = "editor@mail.example.org";
 const key = generateKeyPairSync("rsa", { modulusLength: 2048 })
@@ -602,111 +603,10 @@ for (const [agent, policy] of paid ? smoke : scripted)
             from === "email" ? 2 : 1,
           );
         }
-        const access = dashboard + "?mcp=access";
-        assert.equal((await update(access, "action=issue")).status, 403);
-        const issue = await update(access, "action=issue", cookie);
-        assert.equal(issue.status, 200);
-        const token = /adiunkt\.[a-z-]+\.[a-f0-9]{48}/.exec(await issue.text())?.[0];
-        assert.ok(token);
-        assert.ok(!(await (await read(access, cookie)).text()).includes(token));
-        const rpc = async (
-          method: string,
-          params: Record<string, string | Record<string, string | number>>,
-          credential = token,
-          origin?: string,
-        ) =>
-          mf.dispatchFetch(root + "/mcp", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Accept: "application/json, text/event-stream",
-              "MCP-Protocol-Version": "2025-11-25",
-              Authorization: "Bearer " + credential,
-              ...(origin && { origin }),
-            },
-            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-          });
-        assert.equal((await rpc("tools/list", {}, "wrong")).status, 401);
-        assert.equal((await rpc("tools/list", {}, token, "https://wrong.example.org")).status, 403);
-        const init = await rpc("initialize", {
-          protocolVersion: "2025-11-25",
-          capabilities: {},
-          clientInfo: { name: "adiunkt-test", version: "1" },
-        });
-        assert.equal(init.status, 200, init.ok ? "" : await init.text());
-        assert.match(await init.text(), /serverInfo/);
-        const list = await rpc("tools/list", {});
-        const text = await list.text();
-        assert.equal(list.status, 200, text.slice(0, 200));
-        for (const name of [
-          "list_runs",
-          "get_trace",
-          "get_artifact",
-          "replay",
-          "compare_runs",
-          "export_fixture",
-        ])
-          assert.ok(text.includes(name), text.slice(0, 250));
-        const reference = { task: id, message: Number(message) };
-        const call = async (name: string, args: Record<string, string | number>) => {
-          const response = await rpc("tools/call", { name, arguments: args });
-          const content = await response.text();
-          assert.equal(response.status, 200, content.slice(0, 200));
-          const { result } = z
-            .object({
-              result: z.object({
-                content: z.array(z.object({ text: z.string() })),
-                isError: z.boolean().optional(),
-              }),
-            })
-            .parse(JSON.parse(/^data: (.+)$/m.exec(content)?.[1] ?? content));
-          assert.ok(!result.isError, result.content[0]?.text);
-          return result.content[0]?.text ?? "";
-        };
-        assert.ok((await call("list_runs", {})).includes(id));
-        assert.match(await call("get_trace", reference), /UNO/);
-        assert.match(await call("replay", { ...reference, checkpoint }), /"matches":true/);
-        const example = await call("export_fixture", reference);
-        assert.doesNotMatch(example, /Udostępnij|UNO|owner\/website|Pisz krótko/);
-        const sample = thread([sessionPage.parse(JSON.parse(example))])[0];
-        assert.ok(sample);
-        const source = segment(sample);
-        const replay = await Effect.runPromise(run(source).pipe(Effect.provide(recorded(source))));
-        assert.equal(replay.stage, "ready");
-        const fork = { ...reference, trial: lastTrial };
-        const trialData = sessionPage.parse(JSON.parse(await call("export_fixture", fork)));
-        const start = trialData.events.find((row) => row.event.kind === "checkpoint")?.seq;
-        assert.ok(start);
-        assert.equal(
-          z.object({ from: z.number() }).parse(JSON.parse(await call("replay", fork))).from,
-          start,
+        await testDebugClient(
+          { mf, dashboard, agent, cookie, editor },
+          { id, message, checkpoint, lastTrial },
         );
-        const forkPage = await (
-          await read(task + "&message=" + message + "&trial=" + lastTrial, cookie)
-        ).text();
-        assert.ok(forkPage.includes("case.json --from " + start + " --compare"));
-        assert.match(await call("compare_runs", { ...reference, trial: lastTrial }), /"trial"/);
-        assert.match(
-          await (
-            await rpc("tools/call", {
-              name: "get_trace",
-              arguments: { task: id, message: 999_999, trial: lastTrial },
-            })
-          ).text(),
-          /"isError":true/,
-        );
-        assert.match(
-          await (
-            await rpc("tools/call", {
-              name: "get_artifact",
-              arguments: { ...reference, event: checkpoint, file: "1.jpg" },
-            })
-          ).text(),
-          /"isError":true/,
-        );
-        assert.equal((await update(access, "action=revoke", cookie)).status, 303);
-        assert.equal((await rpc("tools/list", {})).status, 401);
-
         missingRevision = true;
         const failed = await submit("email", crypto.randomUUID());
         const failedUrl = failed.headers.get("location")?.split("#")[0];

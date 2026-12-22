@@ -61,13 +61,21 @@ a saved fork, list its checkpoints and use the first one.
 
 ## Coding agent handoff
 
-In **Traces → MCP access**, create a token for the selected inbox. Store it in a secret manager.
-Run the displayed Codex CLI command with the named environment variable available to Codex.
-Other clients need Streamable HTTP and bearer authentication at `/mcp`.
+Connect a trusted OAuth client to `https://adiunkt.palestra.sh/mcp` over Streamable HTTP.
+For Codex, substitute the inbox name for `poppy`.
 
-Only the administrator can issue or revoke access. One token per inbox, valid for 30 days.
-Only its hash is stored. A token grants access to private mail, model inputs and outputs,
-source snippets and sandbox captures for the entire inbox. Use a trusted client.
+```sh
+codex mcp add adiunkt-poppy --url https://adiunkt.palestra.sh/mcp
+codex mcp login adiunkt-poppy
+```
+
+Sign in with the administrator passkey, verify the return address and select one inbox.
+The client can read private mail, model inputs and outputs, code and sandbox recordings
+across that inbox. Revoke a client under **Traces → MCP access**.
+
+Discovery and client registration are public. Trace tools require `traces:read`.
+Authorization uses S256 PKCE. Access tokens last 15 minutes. Clients can refresh
+automatically until 30 days of inactivity. Grants live in a dedicated Durable Object.
 
 Select a message, checkpoint or saved trial. Add optional feedback, then **Copy debugging prompt**
 and paste it into the coding agent. Copying sends nothing. Feedback is included verbatim.

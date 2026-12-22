@@ -5,12 +5,14 @@ body{margin:0;background:var(--paper);color:var(--ink);font:13px/1.45 system-ui,
 main{height:100dvh;display:grid;grid-template-rows:auto auto minmax(0,1fr)}
 header,nav,h2,summary,form,[data-slot=title],[data-slot=exports]{display:flex;align-items:center;gap:8px}
 header{height:40px;padding:0 14px;background:var(--panel);border-bottom:1px solid var(--line)}
-header:not([data-slot=access-nav])>a:first-of-type{margin-left:auto}
+header>a:first-of-type{margin-left:auto}
 [data-slot=handoff] textarea::placeholder{color:var(--muted)}
 [data-slot=handoff] #feedback:not(:placeholder-shown){min-height:60px}
 [data-slot=access]{max-width:560px;margin:6vh auto;padding:16px;display:grid;gap:12px}
+[data-slot=access] form{flex-wrap:wrap;overflow-wrap:anywhere}
+[data-slot=access] button[value=deny]{background:var(--panel);color:var(--ink);border-color:var(--line)}
 [data-slot=access] code{overflow-wrap:anywhere;padding:10px;background:var(--panel)}
-[data-slot=access] input,[data-slot=handoff] textarea{display:block;width:100%;margin:6px 0 8px;resize:vertical;font:inherit;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:6px 8px}
+[data-slot=handoff] textarea{display:block;width:100%;margin:6px 0 8px;resize:vertical;font:inherit;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:4px;padding:6px 8px}
 [data-slot=handoff] button{background:var(--paper);color:var(--ink);border-color:var(--line)}
 [data-slot=handoff] button:hover{background:var(--hover)}
 [data-slot=handoff] summary{color:var(--muted);font-size:12px;margin-top:6px}

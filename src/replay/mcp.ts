@@ -7,12 +7,13 @@ import type { Trials } from "./trials.ts";
 
 import { captureId, contentType } from "../media.ts";
 import {
+  baseline,
+  selectRun,
   compare,
   filters,
   forkStart,
   inspectMessage,
   messages,
-  metrics,
   overview,
   type History,
   type Message,
@@ -57,10 +58,10 @@ function recordedFiles(event: Message["events"][number]["event"]) {
 function json<T>(value: T) {
   return { content: [{ type: "text", text: JSON.stringify(value) }] } satisfies CallToolResult;
 }
-function summary(part: Message) {
+function summary(part: Message, from: "email" | number = "email") {
   const trace = inspectMessage(part);
   return {
-    metrics: metrics(part.events),
+    metrics: baseline(part, from),
     stage: trace?.finalStage?.stage,
     reply: trace?.original,
     checkpoints: trace?.points.map((p) => p.seq),
@@ -79,10 +80,12 @@ function server(source: Source, url: URL) {
   );
   async function load({ task, message, trial }: z.output<typeof ref>) {
     const { parts } = await messages(history, agent, url, task);
-    const original = message ? parts.find((p) => p.events[0]?.seq === message) : parts.at(-1);
+    const {
+      current: original,
+      runs,
+      chosen: saved,
+    } = selectRun(parts, trials.list(task), message, trial);
     if (!original) throw new Error("Message unavailable");
-    const runs = trials.list(task).filter((t) => t.message === original.events[0]?.seq);
-    const saved = runs.find((t) => t.id === trial);
     if (trial && !saved) throw new Error("Run unavailable for this message");
     const part = saved ? (await messages(trials.history, agent, url, saved.id)).parts[0] : original;
     if (!part) throw new Error("Run has no events");
@@ -236,10 +239,9 @@ function server(source: Source, url: URL) {
       const { part, original, saved } = await load(input);
       if (!saved) throw new Error("Trial unavailable");
       const { from } = saved;
-      const baseline = original.events.filter((e) => from === "email" || e.seq >= from);
       return json({
         from,
-        original: { ...summary(original), metrics: metrics(baseline) },
+        original: summary(original, from),
         trial: { ...summary(part), status: saved.status, problem: saved.problem },
       });
     },

@@ -60,12 +60,14 @@ export function fixture(message: Message) {
       versions.set(value, (versions.size + 1).toString(16).padStart(40, "0"));
     return versions.get(value);
   }
+  const steps = new Map(trace.steps.map((step) => [step.seq, step]));
+  const points = new Map(trace.points.map((point) => [point.seq, point]));
   const events: Message["events"] = [];
   for (const { seq, event } of message.events) {
     const add = (value: Message["events"][number]["event"]) =>
       events.push({ seq, task, event: value });
-    const step = trace.steps.find((s) => s.seq === seq);
-    const point = trace.points.find((p) => p.seq === seq);
+    const step = steps.get(seq);
+    const point = points.get(seq);
     if (event.kind === "received")
       add({ kind: "received", subject: "Example", text: request, message: task });
     else if (point) {

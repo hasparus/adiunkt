@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { Card, Stage } from "../board.ts";
 import type { journal } from "../journal.ts";
+import type { Trial } from "./trials.ts";
 
 import { recorded, run } from "./runner.ts";
 import { page, segment, thread, type Trace } from "./trace.ts";
@@ -40,6 +41,20 @@ export function overview(cards: Card[], filter: string | null) {
 export type History = Pick<ReturnType<typeof journal>, "read">;
 export type Message = ReturnType<typeof thread>[number];
 export type Row = Message["events"][number];
+
+export function selectRun(parts: Message[], trials: Trial[], message?: number, trial?: string) {
+  const current = message ? parts.find((part) => part.events[0]?.seq === message) : parts.at(-1);
+  const seq = current?.events[0]?.seq;
+  const runs = trials.filter((run) => run.message === seq);
+  const chosen = runs.find((run) => run.id === trial);
+  return { current, seq, runs, chosen };
+}
+
+export function baseline(original: Message, from: Trial["from"]) {
+  return metrics(
+    from === "email" ? original.events : original.events.filter((row) => row.seq >= from),
+  );
+}
 
 export async function messages(history: History, agent: string, url: URL, task: string) {
   const cursor = new URL("/sessions/" + agent, url);

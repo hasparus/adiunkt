@@ -23,15 +23,16 @@ import { previewTool, type PreviewEnv } from "./dev-server.ts";
 import { github, installationToken } from "./github.ts";
 import { name, type Inbox } from "./inboxes.ts";
 import { journal } from "./journal.ts";
-import { attachments, contentType, type Media } from "./media.ts";
+import { attachments, captureId, contentType, type Media } from "./media.ts";
 import { meter, usage, addUsage } from "./meter.ts";
 import { enabled, inference } from "./model.ts";
 import { confirmCaptures } from "./preview.ts";
 import { validateEdits, receive, type Job } from "./project.ts";
 import { preamble } from "./prompts.ts";
 import { debuggerPage } from "./replay/dashboard.tsx";
-import { accessPage, authorized, bearer } from "./replay/handoff.tsx";
 import { debugMcp } from "./replay/mcp.ts";
+import { OAuthDatabase } from "./replay/oauth-store.ts";
+import { oauth, oauthRoute } from "./replay/oauth.tsx";
 import { trials, type TrialJob } from "./replay/trials.ts";
 import { renderReview as renderPage } from "./review.tsx";
 import { picture } from "./shots.ts";
@@ -39,11 +40,6 @@ import { tools } from "./tools.ts";
 import { inspectReview, type CheckInput } from "./verification.ts";
 import { Workflow, blockedMessage } from "./workflow.ts";
 
-const unauthorized = () =>
-  new Response(null, {
-    status: 401,
-    headers: { "WWW-Authenticate": 'Bearer realm="adiunkt"', "Cache-Control": "no-store" },
-  });
 const deny = () => new Response("Odmowa dostępu", { status: 403 });
 type Message = (Job | Notice) & { inbox?: string };
 export { DevServer, Packages } from "./dev-server.ts";
@@ -511,9 +507,13 @@ class Adiunkt extends DurableObject<Env> {
   async identity(req: Request) {
     return identity(req, this.env, this.ctx.storage);
   }
+  #oauth?: OAuthDatabase;
+  async oauthStore(write: boolean) {
+    this.#oauth ??= new OAuthDatabase(this.ctx.storage.sql);
+    return this.#oauth.open(write);
+  }
   async mcp(account: Inbox, req: Request) {
     this.bind(account);
-    if (!(await authorized(req, this.ctx.storage.kv, this.admin))) return unauthorized();
     return debugMcp(req, {
       agent: this.agent,
       cards: this.tasks.cards,
@@ -532,8 +532,6 @@ class Adiunkt extends DurableObject<Env> {
     if (url.pathname === "/traces/" + this.agent) {
       if (!viewer && req.method === "GET") return loginPage(false, this.agent);
       if (!viewer || !admin) return deny();
-      if (url.searchParams.get("mcp") === "access")
-        return accessPage(req, this.ctx.storage.kv, this.admin, this.agent);
       const runs = this.trials;
       if (req.method === "POST")
         return this.replayKey
@@ -551,7 +549,7 @@ class Adiunkt extends DurableObject<Env> {
           url.searchParams.set("task", id);
           return runs.history.read(this.agent, url);
         }
-        if (!/^[1-6]\.(jpg|webm)$/.test(file)) return deny();
+        if (!captureId.safeParse(file).success) return deny();
         const data = await env.DevServer.getByName(this.trialScope(id)).file(file);
         return data
           ? new Response(data, {
@@ -731,21 +729,26 @@ const handler = {
       else m.retry({ delaySeconds: 30 });
     }
   },
-  async fetch(req: Request, env) {
+  async fetch(req: Request, env, ctx) {
     const url = new URL(req.url);
     if (url.origin !== env.ORIGIN || !["GET", "POST"].includes(req.method)) return deny();
-    if (url.pathname === "/mcp") {
-      const origin = req.headers.get("Origin");
-      if (origin !== null && origin !== env.ORIGIN) return deny();
-      if (req.method !== "POST")
-        return new Response(null, { status: 405, headers: { Allow: "POST" } });
-      if (Number(req.headers.get("Content-Length")) > 65_536)
-        return new Response(null, { status: 413 });
-      const agent = bearer(req)?.[2];
-      if (!agent) return unauthorized();
-      const account = await env.GITHUB.lookup(agent);
-      if (!account?.active) return unauthorized();
-      return env.Inboxes.getByName(objectName(account)).mcp(account, req);
+    const session = () =>
+      central(env).identity(
+        new Request(req.url, { headers: { cookie: req.headers.get("cookie") ?? "" } }),
+      );
+    const route = oauthRoute(url);
+    if (route) {
+      if (route === "protocol" && !enabled(env)) return deny();
+      return oauth(req, ctx, {
+        admin: env.ADMIN_EMAIL,
+        store: async (write) => env.Inboxes.getByName("oauth").oauthStore(write),
+        viewer: session,
+        serve: async (agent, request) => {
+          const account = await env.GITHUB.lookup(agent);
+          if (!account?.active) return deny();
+          return env.Inboxes.getByName(objectName(account)).mcp(account, request);
+        },
+      });
     }
     if (req.method === "POST") {
       const size = Number(req.headers.get("Content-Length"));
@@ -760,13 +763,10 @@ const handler = {
     const authRoute =
       ["/logout", "/enroll", "/admin", "/settings"].includes(url.pathname) ||
       url.pathname.startsWith("/auth/");
-    const identity =
-      authRoute || req.headers.get("cookie")?.includes("__Host-adiunkt=")
-        ? await central(env).identity(
-            authRoute
-              ? req
-              : new Request(req.url, { headers: { cookie: req.headers.get("cookie") ?? "" } }),
-          )
+    const identity = authRoute
+      ? await central(env).identity(req)
+      : req.headers.get("cookie")?.includes("__Host-adiunkt=")
+        ? await session()
         : null;
     if (identity instanceof Response) return identity;
     if (url.pathname === "/" && !url.search && !identity) return loginPage(false);
