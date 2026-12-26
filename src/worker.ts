@@ -45,8 +45,6 @@ type Message = (Job | Notice) & { inbox?: string };
 export { DevServer, Packages } from "./dev-server.ts";
 
 interface Env extends Omit<PreviewEnv, "REPOSITORY"> {
-  MIGRATE_INBOX?: string;
-  MIGRATE_REPOSITORY?: string;
   Inboxes: DurableObjectNamespace<Adiunkt>;
   JOBS: Queue<Message | TrialJob>;
   EMAIL: SendEmail;

@@ -4,7 +4,7 @@ import { initialInstallation, installationFor, issue, type Credentials } from ".
 import { directory, enrollment, type Inbox, type Enrollment } from "./inboxes.ts";
 import { selectedRepository } from "./repositories.ts";
 
-export class Directory<Env extends Credentials = Credentials> extends DurableObject<Env> {
+export class Directory extends DurableObject<Credentials> {
   private readonly records = directory(this.ctx.storage.kv);
   async list() {
     return this.records.list();
@@ -12,16 +12,16 @@ export class Directory<Env extends Credentials = Credentials> extends DurableObj
   async lookup(slug?: string) {
     return this.records.lookup(slug);
   }
-  async save(input: Enrollment, legacy: boolean) {
+  async save(input: Enrollment) {
     const data = enrollment.parse(input);
     const current = this.records.lookup(data.name);
     if (!data.active || current?.active)
-      return this.records.save(data, current?.installation ?? null, legacy);
+      return this.records.save(data, current?.installation ?? null);
     const repo = selectedRepository(data.repository);
     const installation = current
       ? await installationFor(this.env, repo)
       : await initialInstallation(this.env, repo);
-    return this.records.save(data, installation, legacy);
+    return this.records.save(data, installation);
   }
   async issueToken(slug: string) {
     const inbox = this.records.lookup(slug);
@@ -39,8 +39,8 @@ export class GitHub extends WorkerEntrypoint<{ Directory: DurableObjectNamespace
   async lookup(slug?: string): Promise<Inbox | undefined> {
     return this.registry.lookup(slug);
   }
-  async save(input: Enrollment, legacy: boolean): Promise<Inbox> {
-    return this.registry.save(input, legacy);
+  async save(input: Enrollment): Promise<Inbox> {
+    return this.registry.save(input);
   }
   async issueToken(slug: string): ReturnType<typeof issue> {
     return this.registry.issueToken(slug);
