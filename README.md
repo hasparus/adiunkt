@@ -2,8 +2,7 @@
 
 Email a question or request a change. Adiunkt replies with an answer or opens a pull request.
 It can run the app offline, measure the layout and share screenshots or a short recording.
-
-Poppy also accepts revisions and publication decisions by email or on a passkey-protected page.
+Then it accepts revisions and publication decisions by email or on a passkey-protected page.
 
 ## Development
 
