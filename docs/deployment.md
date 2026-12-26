@@ -3,8 +3,6 @@
 Adiunkt runs as two Workers on your Cloudflare account. `adiunkt` receives the mail and serves the pages.
 `adiunkt-github` is private and holds the GitHub App key and the inbox settings.
 
-Use a test repository and mailbox for the first deployment.
-
 ## GitHub App
 
 [Register a GitHub App](https://github.com/settings/apps/new?webhook_active=false&contents=write&pull_requests=write&checks=read&statuses=read&deployments=read).
