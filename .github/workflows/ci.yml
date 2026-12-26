@@ -34,7 +34,6 @@ jobs:
       - run: nub run format:check
       - run: nub run test
       - run: nub run verify
-      - run: node_modules/.bin/cf build --mode migration
       - run: nub run build
       - run: nub run test:browser
 
@@ -90,7 +89,9 @@ jobs:
           ADIUNKT_BILLING: deepseek
           ADIUNKT_WEB: "yes"
           ORIGIN: https://adiunkt.palestra.sh
-        run: node src/migration/deploy.ts
+        run: |
+          node_modules/.bin/cf deploy --mode github --tag "${GITHUB_SHA::12}" --message "$GITHUB_SHA"
+          node_modules/.bin/cf deploy --tag "${GITHUB_SHA::12}" --message "$GITHUB_SHA"
       - name: Check sign-in page
         if: steps.revision.outputs.current == 'true'
         run: |

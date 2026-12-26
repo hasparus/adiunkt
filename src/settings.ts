@@ -5,9 +5,7 @@ type Settings = {
   ORIGIN: string;
   ADMIN_EMAIL: string;
   WEB?: string;
-  MIGRATE_INBOX?: string;
-  MIGRATE_REPOSITORY?: string;
-  GITHUB: { save: (data: Enrollment, legacy: boolean) => Promise<Inbox> };
+  GITHUB: { save: (data: Enrollment) => Promise<Inbox> };
 };
 const escape = (value: string) =>
   value
@@ -111,20 +109,16 @@ export async function settings(
       if (!result.success) error = "Sprawdź nazwę, repozytorium i adresy e-mail.";
       else {
         const data = result.data;
-        const legacy = data.name + "@" + domain === env.MIGRATE_INBOX;
-        if (legacy && data.repository !== env.MIGRATE_REPOSITORY)
-          error = "Ta skrzynka należy do innego repozytorium.";
-        else
-          try {
-            await env.GITHUB.save(data, legacy);
-            return Response.redirect(
-              env.ORIGIN + url.pathname + "?edit=" + data.name + "&saved=1",
-              303,
-            );
-          } catch {
-            error =
-              "Nie zapisano zmian. Sprawdź dostęp aplikacji GitHub i odśwież ustawienia skrzynki.";
-          }
+        try {
+          await env.GITHUB.save(data);
+          return Response.redirect(
+            env.ORIGIN + url.pathname + "?edit=" + data.name + "&saved=1",
+            303,
+          );
+        } catch {
+          error =
+            "Nie zapisano zmian. Sprawdź dostęp aplikacji GitHub i odśwież ustawienia skrzynki.";
+        }
       }
     }
   }

@@ -11,8 +11,6 @@ type Access = {
   EMAIL: SendEmail;
   GITHUB: Service<GitHub>;
   WEB?: string;
-  MIGRATE_INBOX?: string;
-  MIGRATE_REPOSITORY?: string;
 };
 export type Viewer = { email: string; names: string[] };
 const deny = () => new Response(null, { status: 403 });

@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Email agents for repository tasks",
+  "license": "MIT",
   "type": "module",
   "scripts": {
     "trace": "node --env-file-if-exists=.dev.vars src/replay/cli.ts",

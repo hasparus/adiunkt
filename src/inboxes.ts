@@ -34,7 +34,7 @@ export function directory(kv: SyncKvStorage) {
     if (!name.safeParse(key).success) return undefined;
     return kv.get<Inbox>("inbox:" + key);
   };
-  function save(input: Enrollment, installation: number | null, legacy = false) {
+  function save(input: Enrollment, installation: number | null) {
     const data = enrollment.parse(input);
     const current = lookup(data.name);
     if ((current?.revision ?? 0) !== data.revision) throw new Error("Stale settings");
@@ -46,15 +46,13 @@ export function directory(kv: SyncKvStorage) {
         current.sandbox !== data.sandbox)
     )
       throw new Error("Cannot reassign an inbox");
-    if (legacy && !current && lookup()) throw new Error("Already migrated");
     const row: Inbox = {
       ...data,
       ...(installation === null ? { active: false, installation } : { installation }),
-      legacy: current?.legacy ?? legacy,
+      legacy: current?.legacy ?? false,
       revision: data.revision + 1,
     };
     kv.put("inbox:" + row.name, row);
-    if (row.legacy) kv.put("legacy", row.name);
     return row;
   }
   return {
