@@ -20,13 +20,12 @@ const common = {
 const broker = "adiunkt-github";
 
 export default defineConfig(({ mode }) => {
-  if (mode === "github" || mode === "migration")
+  if (mode === "github")
     return {
       worker: {
         ...common,
         name: broker,
-        entrypoint: mode === "migration" ? "src/migration/broker.ts" : "src/github-service.ts",
-        triggers: mode === "migration" ? [triggers.scheduled({ schedule: "* * * * *" })] : [],
+        entrypoint: "src/github-service.ts",
         env: { Directory: bindings.durableObject({ worker: broker, exportName: "Directory" }) },
         exports: { Directory: exports.durableObject({ storage: "sqlite" }) },
       },
@@ -62,7 +61,7 @@ export default defineConfig(({ mode }) => {
     maxBatchSize: 1,
     retryDelay: 30,
   };
-  const { ORIGIN, MIGRATE_INBOX, MIGRATE_REPOSITORY } = process.env;
+  const { ORIGIN } = process.env;
   if (live && !ORIGIN) throw new Error("Set ORIGIN");
   return {
     containers,
@@ -74,11 +73,6 @@ export default defineConfig(({ mode }) => {
       env: {
         ...env,
         ...(ORIGIN && { ORIGIN: bindings.text(ORIGIN) }),
-        ...(MIGRATE_INBOX &&
-          MIGRATE_REPOSITORY && {
-            MIGRATE_INBOX: bindings.text(MIGRATE_INBOX),
-            MIGRATE_REPOSITORY: bindings.text(MIGRATE_REPOSITORY),
-          }),
         BILLING: bindings.text(billing || "off"),
         MODEL: bindings.text(
           billing === "deepseek"
