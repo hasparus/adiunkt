@@ -1,143 +1,168 @@
 # Deployment
 
-Adiunkt runs on Cloudflare Workers. Each inbox has a SQLite Durable Object for Pi sessions and tasks.
+Adiunkt runs as two Workers on your Cloudflare account. `adiunkt` receives the mail and serves the pages.
+`adiunkt-github` is private and holds the GitHub App key and the inbox settings.
+
 Use a test repository and mailbox for the first deployment.
 
-## GitHub
+## GitHub App
 
-[Register Adiunkt once](https://github.com/settings/apps/new?name=adiunkt-palestra&url=https%3A%2F%2Fadiunkt.palestra.sh&public=true&webhook_active=false&contents=write&pull_requests=write&checks=read&statuses=read&deployments=read) and allow installation on other accounts.
-Disable webhooks. Grant write access to contents and pull requests and read access to checks,
-commit statuses and deployments. Each owner installs the app on **Only select repositories**.
+[Register a GitHub App](https://github.com/settings/apps/new?webhook_active=false&contents=write&pull_requests=write&checks=read&statuses=read&deployments=read).
+The link fills in the permissions and turns webhooks off. Pick your own name, and use your `ORIGIN` as the homepage URL.
+Make the app public only if other accounts will install it.
 
-Store the numeric App ID and generated PEM key only on the private `adiunkt-github` Worker.
-Keep the key outside the checkout. Rotate it by uploading the replacement before revoking the old key.
+Generate a private key and keep it outside the checkout. Then install the app with
+**Only select repositories**. Adiunkt rejects installations that cover all repositories.
 
-The private GitHub Worker stores inbox settings in a SQLite Durable Object.
-One installation can serve several inboxes. Each grant pins a repository and installation.
-Token renewal verifies the installation and requests access to that repository alone.
-
-Require checks on `main`, prohibit direct pushes and bypasses, and enable squash merges.
-Treat build scripts and dependencies as untrusted. Keep secrets out of PR builds and limit CI tokens to read access.
-Publication merges a reviewed PR after successful checks. Configure deployment from `main`.
-All inboxes discover GitHub deployments for the exact revision. Browser Run accepts
-`vercel.app` from Vercel and `fly.dev` from Fly or GitHub Actions. Without a trusted pair
-of preview and production URLs, verification uses the diff and available evidence.
-PR-only inboxes disclose missing checks. Publishing still requires successful checks.
+In each repository, require checks on `main`, prohibit direct pushes and bypasses, and enable squash merges.
+Pull request builds run code the agent wrote, so keep secrets out of them and give CI tokens read access only.
 
 ## Cloudflare
 
-Create queues `adiunkt-jobs` and `adiunkt-failed`, and private R2 bucket `adiunkt-previews`.
-Restrict queue producers to this Worker. Set retention for screenshots under `verified/`.
-Enable Browser Run, Email Routing and outbound Email Service.
+You need a zone on Cloudflare and the Workers Paid plan. Outbound mail to unverified addresses requires it.
 
-Export variables before deploying.
-Leave `ADIUNKT_LIVE` unset during initial setup.
+`ORIGIN` decides both the website and the mail domain. With `ORIGIN=https://agents.example.com`,
+an inbox called `ivy` is `ivy@agents.example.com`.
 
-| Variable          | Value                                                          |
-| ----------------- | -------------------------------------------------------------- |
-| `ORIGIN`          | Permanent HTTPS origin without a trailing slash                |
-| `ADIUNKT_BILLING` | `deepseek`, `openai` or `anthropic`. Unset disables inference. |
+Install dependencies, sign in and create the queues and the screenshot bucket:
 
 ```sh
+nub install --frozen-lockfile
 nubx cf auth login
-nubx cf deploy --mode github
-nubx cf workers secrets update GITHUB_APP_ID --worker adiunkt-github
-nubx cf workers secrets update GITHUB_APP_PRIVATE_KEY --worker adiunkt-github --type secret_text < /path/to/private-key.pem
-nubx cf deploy
-nubx cf workers secrets update ADMIN_EMAIL --worker adiunkt
+nubx cf queues create --queue-name adiunkt-jobs
+nubx cf queues create --queue-name adiunkt-failed
+nubx cf r2 buckets create --name adiunkt-previews
 ```
 
-Store one project API key on `adiunkt` with `nubx cf workers secrets update OPENAI_API_KEY --worker adiunkt`
-or `nubx cf workers secrets update ANTHROPIC_API_KEY --worker adiunkt`. Set `ADIUNKT_BILLING` to match.
-For DeepSeek, use `nubx cf workers secrets update DEEPSEEK_API_KEY --worker adiunkt`
-and `ADIUNKT_BILLING=deepseek`. There is no provider fallback.
+Keep the bucket private. Screenshots are stored under `verified/`. This rule deletes them after 30 days
+and replaces any lifecycle rules already on the bucket:
 
-All mailboxes share a $5 UTC calendar-month limit for DeepSeek Flash in the shared budget ledger.
-Each turn reserves a full context and 16,384 output tokens at peak prices before dispatch.
-Reported usage releases the unused amount. Failed or unmetered calls retain the reservation.
-Check [rates](https://api-docs.deepseek.com/quick_start/pricing) before enabling or updating Flash.
-This limit excludes taxes and use outside Adiunkt.
-Keep personal subscriptions and OAuth sessions out of Worker storage.
+```sh
+nubx cf r2 buckets lifecycle replace adiunkt-previews --rules \
+  '[{"id":"screenshots","enabled":true,"conditions":{"prefix":"verified/"},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":2592000}}}]'
+```
 
-For prepaid Claude usage, choose a separate Console organization with auto-reload off.
-Check its balance and billing arrangement before activation. Invoiced accounts can accrue overages.
-Restrict access to Worker secrets and Durable Objects, which hold mail, project content and session data.
+## First deploy
 
-Bind the Worker to the custom domain at `ORIGIN`. Rate-limit `/auth/*`.
-Route the dedicated mail subdomain’s catch-all to `adiunkt` once. Remove conflicting exact routes after migration. Keep the parent domain’s mail records intact. Verify that Email Routing preserves the full
-envelope recipient and supplies a single trusted `mx.cloudflare.net` authentication result with
+These variables are read at deploy time, so set them for every deploy:
+
+| Variable          | Value                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------- |
+| `ORIGIN`          | Permanent HTTPS origin without a trailing slash                                       |
+| `ADIUNKT_BILLING` | `deepseek`, `openai` or `anthropic`. Unset disables inference.                        |
+| `ADIUNKT_WEB`     | `yes` to run apps in a container. Needs Docker on the machine that deploys. Optional. |
+| `ADIUNKT_LIVE`    | `yes` to accept mail. Leave it unset for now.                                         |
+
+Deploy the GitHub Worker first, because the main one binds to it:
+
+```sh
+export ORIGIN=https://agents.example.com ADIUNKT_BILLING=deepseek
+nubx cf deploy --mode github
+nubx cf deploy
+```
+
+Then add the secrets. `cf` prompts for the values you don't pipe in.
+
+```sh
+nubx cf workers secrets update GITHUB_APP_ID --worker adiunkt-github --type secret_text
+nubx cf workers secrets update GITHUB_APP_PRIVATE_KEY --worker adiunkt-github --type secret_text < /path/to/private-key.pem
+nubx cf workers secrets update ADMIN_EMAIL --worker adiunkt --type secret_text
+nubx cf workers secrets update DEEPSEEK_API_KEY --worker adiunkt --type secret_text
+```
+
+For another provider, store `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` instead of the DeepSeek key.
+It has to match `ADIUNKT_BILLING`. Adiunkt never falls back to a different provider.
+
+Add the host of `ORIGIN` to the `adiunkt` Worker as a
+[custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/), and rate-limit `/auth/*`.
+
+## Mail
+
+In the dashboard, under **Compute → Email Service**:
+
+1. Onboard the host of `ORIGIN` in Email Sending. If it's a subdomain, [add it to Email Routing](https://developers.cloudflare.com/email-service/configuration/subdomains/) too.
+2. Turn on **Subaddressing** in the Email Routing settings. Review emails use tagged reply addresses like `ivy+token@agents.example.com`, and decisions sent by email won't arrive without it.
+3. Add a routing rule for each inbox address that sends to the `adiunkt` Worker.
+
+Catch-all rules only work on an apex domain. On a subdomain, every new inbox needs its own rule.
+A subdomain is still the safer choice, because it leaves the mail records of the parent domain alone.
+
+Adiunkt accepts a message only if it has a single `mx.cloudflare.net` authentication result with
 DKIM and DMARC passes. Reject upstream mail that can inject this header.
 
-PR-only inboxes can accept Cloudflare Email Sending submissions from explicitly listed
-addresses on their own mail subdomain. For generated return paths on `cf-bounce`, require SPF
-for the return path, DKIM for the inbox domain and DMARC for the visible sender domain.
-Review inboxes and the administrator still require the exact envelope sender.
+## Go live
 
-## Administrator
+```sh
+ADIUNKT_LIVE=yes nubx cf deploy
+```
 
-Set `ADMIN_EMAIL` to the global administrator. This address can use every inbox. Regular changes stay with the requester.
-The administrator takes over the tested PR for site-wide outages, near-total catalog loss,
-irreversible data loss or serious security risks. The requester gets the outcome by email.
-Previous approvals cannot publish an escalated PR. Without an administrator it stays blocked.
+Open `/admin` and request the first passkey link. It goes to `ADMIN_EMAIL` and expires in 15 minutes.
+Once you register a passkey, this page asks for it instead. Keep a backup of that passkey.
 
-For Astro catalogs, Adiunkt checks for an empty or missing homepage, product route or catalog, and a drop of
-at least 80% in product slug count from a baseline of five or more. Other impacts rely
-on the preview audit. This gate controls publication. PR builds still run before review.
+The admin pages are in Polish. To add an inbox:
 
-## Passkeys
+1. Enter a name, `owner/repo`, the allowed senders and optional instructions.
+2. Under **Publikacja**, choose whether it stops at the pull request or merges after approval.
+3. With `ADIUNKT_WEB` on, tick **Lokalny podgląd w kontenerze** if the project [can run in the container](#running-the-app).
+4. Save, and add the routing rule for the address.
 
-Deploy with `ADIUNKT_LIVE=yes nubx cf deploy`. Open `/admin` and request the first
-passkey link. It goes to `ADMIN_EMAIL` and expires in 15 minutes. Registration
-disables this bootstrap route. Invitations and credentials live in SQLite.
+You can't change the repository, publication policy or preview mode of an existing inbox.
 
-Browser sessions last 14 days. Removing a sender from an inbox revokes access to
-that inbox. A sender with a passkey can edit instructions at `/settings` and change
-the emoji on the board. Only administrators can change grants or invite devices.
-Keep a backup of the administrator passkey.
+If the inbox stays inactive, the GitHub App can't see the repository. Install it there, tick
+**Sprawdź dostęp i aktywuj skrzynkę** and save. The link next to that message points to
+`github.com/apps/adiunkt`. Change it in `src/settings.ts` to use your own app.
 
-## Email
+Before you add more senders, send a request, a follow-up and a rejection. Before allowing merges,
+also try conditional replies, quoted messages and requests to wait.
 
-Address the agent in To or Cc. Replies and attachments go to the sender and the current
-visible recipients, including guests. Reply privately to drop the group. Bcc delivery stays private.
-Cloudflare accepts up to 50 recipients including the sender.
+## Senders and administrators
 
-Only authenticated senders on the inbox allowlist and the administrator can start work. Group mail omits private board links
-and tagged reply addresses. For a decision, the requester must reply to the review message
-itself. Other authorized participants can ask follow-up questions or start a separate task.
-The agent uses up to 5,000 characters of thread context for 30 days.
+Only the senders listed on an inbox and `ADMIN_EMAIL` can start work. To give a sender a passkey, select
+their address at `/admin` and share the invitation privately. It works once and expires in 15 minutes.
+Passkeys are optional, since senders can also approve by email. An email reply is enough to merge,
+so protect these mailboxes with MFA.
 
-Protect authorized mailboxes with MFA. An email reply can authorize publication independently of a passkey.
-The model interprets approval and checks conditions against the diff. Test conditional replies,
-quoted messages and requests to wait before granting production access.
-Keep tagged reply addresses private. Test a request, a follow-up and a rejection before enabling more senders.
+Browser sessions last 14 days. Removing a sender from an inbox revokes their access to it.
+Senders with a passkey can edit the instructions at `/settings` and change the emoji on the board.
+Only the administrator can change grants or invite devices.
 
-Send plain text up to 12,000 characters, without attachments. Messages above 500 KB are rejected.
-Check `adiunkt-failed` and the PR before retrying a failed delivery.
+The administrator can use every inbox, and takes over a tested pull request when it risks a site-wide outage,
+near-total catalog loss, irreversible data loss or a serious security problem. Earlier approvals no longer
+count, and the requester gets the outcome by email. Without an administrator the pull request stays blocked.
 
-## Local inspection
+For Astro catalogs, this happens when the homepage, product route or catalog goes missing or empty,
+or when a catalog of five or more products loses at least 80% of them. Other risks depend on the model
+reading the diff. This only guards merging. Pull request builds run before the review.
 
-Set `ADIUNKT_WEB=yes` when building and deploying. Enable local inspection when
-registering an inbox. The same image handles projects with a root `package.json`
-and exactly one of `bun.lock` or `package-lock.json`. Use public npm dependencies.
-Private registries, workspaces and dependencies that need install scripts are unsupported.
+## Writing to an inbox
 
-Each inspection boots a fresh container. Each inbox keeps one [immutable snapshot](https://developers.cloudflare.com/containers/guides/snapshots/)
-of installed dependencies. A change to the repository, container image, manifest or lockfile
-invalidates it. Snapshots expire after 30 days without a restore.
+Put the agent in To or Cc. It replies to you and everyone visible on the message, up to 50 people including you.
+Reply privately to drop the group. If you Bcc the agent, only you get the answer.
 
-On a miss, Adiunkt reads the manifests at the pinned revision, disables lifecycle scripts
-and allows only npm tarball downloads through a [Cloudflare intercept](https://developers.cloudflare.com/containers/configuration/outbound-traffic/#change-policies-at-runtime).
-It closes registry access and discards the install directory before taking the snapshot.
-The checkout, edits, setup scripts and browser run afterwards, offline.
-Trial edits cannot change the manifest or lockfile.
+Send plain text up to 12,000 characters, without attachments. Messages over 500 KB are rejected.
+The agent remembers up to 5,000 characters of a thread for 30 days.
 
-Workers Logs records `preview` events with `cache` (hit, miss, rebuild or unavailable),
-`startupMs`, `saveMs`, snapshot `bytes` and total `elapsedMs`. Compare startup times
-for the same inbox. A failed restore consumes a start and retries from the image if
-budget remains. A failed save leaves the current preview usable.
+Group mail leaves out private board links and tagged reply addresses. To approve or reject by email, the requester has to
+reply to the review message itself. Other allowed senders on the thread can ask questions or start a separate task.
 
-The runner calls `dev` with `--host 127.0.0.1 --port 6174`, or `start-web` with
-`--port 6174`. For custom startup add either script to the project’s `package.json`.
+An inbox that only opens pull requests can also take mail sent through Cloudflare Email Sending from listed addresses on
+its own domain. Those messages need SPF for the `cf-bounce` return path, plus DKIM and DMARC for the inbox domain.
+
+## Previews
+
+Adiunkt looks for a GitHub deployment of the exact revision and opens it in Browser Run.
+It trusts `vercel.app` URLs from Vercel, and `fly.dev` URLs from Fly or GitHub Actions.
+Without a preview and production pair, it checks the diff and whatever evidence it has.
+Merging still requires passing checks.
+
+### Running the app
+
+With `ADIUNKT_WEB=yes`, Adiunkt can run a project in an offline container. The project needs a root `package.json`,
+exactly one of `bun.lock` or `package-lock.json`, and public npm dependencies. Private registries,
+workspaces and packages that need install scripts don't work.
+
+It runs `dev` with `--host 127.0.0.1 --port 6174`, or `start-web` with `--port 6174`.
+To use something else, add these scripts to the project:
 
 ```json
 {
@@ -148,123 +173,66 @@ The runner calls `dev` with `--host 127.0.0.1 --port 6174`, or `start-web` with
 }
 ```
 
-`adiunkt:setup` runs offline after edits, once per inspection, with a 30-second timeout.
-`adiunkt:preview` replaces the default server. Both receive `HOST` and `PORT`.
-Use disposable data. A deployment-wide JSON profile in `ADIUNKT_WEB` can still set
-`command`, `port` and `env`. An explicit command takes precedence over project scripts.
-In `env`, `$TEMP`, `$RANDOM` and `$ORIGIN` expand to a temporary path, UUID and local origin.
-Never put credentials in the shared profile.
+`adiunkt:setup` runs once per inspection, after the edits, with a 30-second timeout. `adiunkt:preview` replaces the server.
+Both get `HOST` and `PORT` and run offline, so use disposable data.
 
-Each inspection uses the pinned GitHub archive,
-proposed edits and Chromium. The agent can inspect a route, interact, measure elements
-and choose up to four JPEG or WebM attachments. The media store expires after 14 days.
-Email copies and Pi sessions have independent retention.
+Instead of `yes`, `ADIUNKT_WEB` can be a JSON profile with `command`, `port` and `env`, shared by every inbox.
+Its command wins over the project's scripts. In `env`, `$TEMP`, `$RANDOM` and `$ORIGIN` expand to a temporary path, a UUID and the local origin.
+Don't put credentials in it.
 
-Containers run for at most three minutes per start. All inboxes share up to
-200 starts in 32 days and each message gets six attempts. Failed attempts count.
-[Container charges](https://developers.cloudflare.com/containers/platform/pricing/) are separate from Browser Run.
+Dependencies are installed with lifecycle scripts off and network access limited to npm tarballs, then saved as a
+[snapshot](https://developers.cloudflare.com/containers/guides/snapshots/). A new image, repository, manifest or lockfile
+invalidates the snapshot, and it expires after 30 days without use. The checkout, edits and browser run
+after network access is closed, and the agent can't edit the manifest or lockfile in a trial.
 
-## Browser Run budget
+The agent can attach up to four screenshots or recordings to a reply. The originals expire after 14 days.
 
-Adiunkt reserves three minutes per browser launch, including failures and retries.
-The shared ledger admits 1,100 launches in any rolling 32 days.
-At [$0.09 per browser hour](https://developers.cloudflare.com/browser-run/pricing/),
-55 reserved hours cost at most $4.95 at list price before included hours.
-The one-minute deadline leaves two minutes for cleanup and idle expiry.
-Unused time stays reserved. Exhaustion blocks publication and leaves the PR open.
+## Spending limits
 
-This application limit covers one Durable Object. Keep its storage across deployments.
-Check Cloudflare billing separately for actual session duration, concurrent browsers,
-other workloads and plan fees. Cloudflare imposes no maximum lifetime on active sessions.
+All inboxes share these limits. They live in one Durable Object, so keep its storage across deployments.
 
-## Inboxes
+| Resource      | Limit                                                                                                            |
+| ------------- | ---------------------------------------------------------------------------------------------------------------- |
+| DeepSeek      | $5 per calendar month (UTC)                                                                                      |
+| Browser Run   | 1,100 launches in 32 days, at most $4.95 at [list price](https://developers.cloudflare.com/browser-run/pricing/) |
+| App container | 200 starts in 32 days, 6 per message, 3 minutes each                                                             |
 
-1. Grant the GitHub App access to a selected repository now or after registration.
-2. Sign in with the administrator passkey at `/admin`. Enter a mailbox name, `owner/repo`, allowed senders and optional instructions. The address uses the host of `ORIGIN`.
-3. Choose PR handoff or publication after approval. Choose local inspection for supported projects. Repository, installation, inspection mode and publication policy stay pinned to the inbox.
-4. Save. To enroll a sender’s passkey, select their address and share the single-use invitation privately. It expires in 15 minutes. Email approval also works without a passkey.
+**OpenAI and Anthropic have no limit in Adiunkt.** Set one with the provider. With Claude, for example, use a separate
+Console organization on prepaid credits with auto-reload off.
 
-An inbox stays inactive until GitHub confirms the installation. Grant access, then
-select **Sprawdź dostęp i aktywuj skrzynkę** and save at `/admin`. No redeploy is required.
-For a new address, use a dedicated subdomain catch-all or add an exact route to `adiunkt`.
+Before each DeepSeek call, Adiunkt reserves the price of a full context and 16,384 output tokens at peak rates, then
+releases what the call didn't use. Failed and unmetered calls keep the reservation. The rates are in `src/budget.ts`,
+so compare them with [DeepSeek's prices](https://api-docs.deepseek.com/quick_start/pricing) from time to time.
 
-Pause an inbox or edit its senders and instructions at `/admin`. Paused inboxes reject new mail. Already running work may finish. Queued mail retries every 15 minutes while paused. After the retry limit, recover it from the dead-letter queue.
+Each browser launch reserves three minutes, even if it fails. When the launches run out, merging stops and pull requests stay open.
+Cloudflare bills containers, plan fees and other workloads separately.
 
-### Migration
+## Operations
 
-For the three original Workers, drain the queues and export any secondary session histories.
-Run CI on `main`. The first run deploys the private broker with its old entrypoints
-and stops before switching the public Worker if the sender lists are missing.
+To pause an inbox, clear **Aktywna skrzynka** at `/admin`. It rejects new mail, work already running may finish, and
+queued mail retries every 15 minutes. Messages that run out of retries land in `adiunkt-failed`.
+Check that queue and the pull request before you resend anything.
 
-In the broker’s SQLite Durable Object (`Directory`, object name `inboxes`), insert
-the three lists together. Replace the example addresses. The administrator already
-has access to every inbox.
+Workers Logs has the stage, attempts and duration of each task, listed under the first 16 characters of its ID,
+and the DeepSeek cost in billionths of a dollar. `preview` events show whether the dependency snapshot was used.
+If a reply didn't arrive, look up its message ID from the journal in Cloudflare.
 
-```sql
-INSERT INTO cutover (id, senders) VALUES (1, '{
-  "poppy": ["one@example.org"],
-  "muminek": ["two@example.org"],
-  "mussel": ["three@example.org"]
-}');
-```
+Direct replies link to a board at `/tasks/{agent}`. Anyone with the link can see that sender's tasks for 30 days.
+Moving cards only changes the layout. Approving still takes a passkey or an authenticated email.
 
-Rerun CI on `main`. The broker checks each repository independently and imports
-unverified inboxes as inactive. It saves the inboxes and clears the staged addresses
-in one transaction. CI reads only the import status. Correct invalid sender lists
-while `ready = 0`. After import, edit senders at `/admin`.
+The administrator can download an inbox's history from `/sessions/{agent}`, or one task with `?task=<id>`.
+If `next` isn't null, pass it as `after` to get the next page. See [Task replay](replay.md) for debugging with it.
 
-The original Poppy object keeps its history and review links. Secondary histories
-stay with their original Workers. Poppy retains review and publication rights.
-Muminek and Mussel open pull requests.
+This history never expires. It holds messages, model inputs and responses, and sent answers, so exports can contain
+private code and personal data. Keep them private, and get permission before sharing them or training on them.
+Limit who can read the Worker secrets and Durable Objects for the same reason.
 
-Verify the boards and sign in at `/admin` to enroll passkeys. Redirect the secondary
-mail routes to `adiunkt` before retiring the old Workers. Remove the old repository
-and sender secrets after cutover.
-Keep `ADMIN_EMAIL`, the provider key, `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY`.
+To rotate the GitHub key, upload the new one before you revoke the old one.
 
-## Task history
+## Deploying from CI
 
-The queue sends a receipt for each accepted message before calling the model.
-A failed send retries with the job. The journal stores outbound message IDs for
-delivery checks in Cloudflare. Direct replies include a private link to
-`/tasks/{agent}`. Links expire after 30 days.
-Anyone with a link can see that sender’s board. Moving cards changes the layout until
-the next status change. Approval still requires a passkey or an authenticated email.
+`.github/workflows/ci.yml` deploys both Workers when `main` passes, but only in `hasparus/adiunkt`. In a fork, change the
+repository condition, `CLOUDFLARE_ACCOUNT_ID`, `ORIGIN`, `ADIUNKT_BILLING` and the sign-in page URLs.
 
-Workers Logs records task prefixes, stage, attempts, elapsed milliseconds and cumulative
-DeepSeek usage. Match the first 16 characters of a task ID. Costs use peak rates in
-billionths of a US dollar. Missing usage makes the estimate incomplete.
-
-Sign in with the administrator passkey at `/` and download `/sessions/{agent}`
-for a registered inbox. Filter with `?task=<id>`. Pass a non-null
-`next` as `after` to fetch the next page. Group by task and order by sequence.
-Use the final stage totals for comparisons. A PR handoff ends tracking on GitHub.
-
-Each agent keeps its own SQLite history without automatic expiry. It includes accepted
-message text, model inputs and responses, task events and sent answers. Exports can
-contain private source code and personal data. Keep them private and obtain permission
-before sharing or training. Images are counted, not embedded. Operational traces
-expire separately.
-
-## Agent identity
-
-Sign in with a passkey. Select the emoji on
-`/tasks/{agent}` to change its emoji.
-Only the picker loads Polish search data from jsDelivr. The board and email
-sender name use the saved Unicode character. Mail clients choose the profile image.
-
-[Kanban](https://shadcnstudio.com/r/components/base-nova/kanban-01.json)
-and [emoji picker](https://frimousse.liveblocks.io/r/emoji-picker) are adapted
-from [Shadcn Studio](licenses/shadcn-studio.txt) and [Frimousse](licenses/frimousse.txt).
-
-## Continuous deployment
-
-Pushes to `hasparus/adiunkt` on `main` deploy both Workers through
-the GitHub `production` environment once CI passes. The deployment uses DeepSeek
-and enables the preview container. Pull requests run checks only.
-
-Set the GitHub Actions repository secret `CLOUDFLARE_API_TOKEN` for the target account.
-Grant edit access to Workers Scripts, Workers Containers and Queues. Restrict
-the production environment to `main`. Keep application secrets on the Workers.
-The job skips superseded commits and tags both Worker versions with the commit SHA.
-Without the token, GitHub skips deployment. Run the CI workflow on `main` to deploy the current commit.
+Add a `CLOUDFLARE_API_TOKEN` repository secret that can edit Workers Scripts, Workers Containers and Queues.
+Without it, the deploy is skipped. Restrict the `production` environment to `main`, and keep application secrets on the Workers.
