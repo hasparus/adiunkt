@@ -134,14 +134,16 @@ footer:has(:popover-open) .action{pointer-events:none;visibility:hidden;opacity:
  footer:has(:popover-open)>form .action,footer:has(:popover-open)>a{
   transform:translate(var(--travel-x,0px),var(--travel-y,0px)) scale(.24)
  }
- main{--tap:165ms linear(0,.084,.257,.445,.623,.765,.873,.948,.996,1.022,1.032,1.031,1.025,1.017,1.01,1.004,1)}
+ main{--spring:linear(0,.084,.257,.445,.623,.765,.873,.948,.996,1.022,1.032,1.031,1.025,1.017,1.01,1.004,1)}
+ :is(.action,.proposal header button,#discard button){--tap:100ms var(--spring)}
+ :is(.action,.proposal header button,#discard button):active{--tap:75ms var(--spring)}
  .proposal header button,#discard button{transition:scale var(--tap)}
  @media (hover:hover) and (pointer:fine){
-  :is(.action,.proposal header button):hover{scale:1.055}
-  #discard button:hover{scale:1.025}
+  :is(.action,.proposal header button):hover{scale:1.018}
+  #discard button:hover{scale:1.012}
  }
- :is(.action,.proposal header button):active{scale:.94}
- #discard button:active{scale:.97}
+ :is(.action,.proposal header button):active{scale:.965}
+ #discard button:active{scale:.98}
  .action{transition:transform 190ms var(--ease),opacity 160ms ease-out,visibility 160ms,scale var(--tap)}
  footer>button.action{transition:scale var(--tap),opacity 100ms ease-out 125ms}
  footer:has(:popover-open)>button.action{transition:scale var(--tap),opacity 100ms ease-out,visibility 100ms}

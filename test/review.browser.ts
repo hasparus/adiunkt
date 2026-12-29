@@ -170,10 +170,10 @@ for (const [device, strategy] of [
       await waitForMotion();
       const scale = async () =>
         page.evaluate('Number(getComputedStyle(document.querySelector("footer > button")).scale)');
-      assert.equal(await scale(), 1.055);
+      assert.equal(await scale(), 1.018);
       await page.mouse.down();
       await waitForMotion();
-      assert.equal(await scale(), 0.94);
+      assert.equal(await scale(), 0.965);
       await page.mouse.move(1, 1);
       await page.mouse.up();
       await waitForMotion();
