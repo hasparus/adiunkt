@@ -660,8 +660,11 @@ class Adiunkt extends DurableObject<Env> {
           return deny();
         const data = new URLSearchParams(await req.text());
         if (data.getAll("choice").length !== 1 || data.getAll("head").length !== 1) return deny();
-        const choice = z.enum(["approve", "reject"]).parse(data.get("choice"));
-        await this.flow.decide(id, user, data.get("head") ?? "", choice);
+        const choice = z.enum(["approve", "reject"]).safeParse(data.get("choice"));
+        if (!choice.success) return deny();
+        const head = data.get("head");
+        if (head === r.head && r.stage !== "approve" && r.stage !== "reject")
+          await this.flow.decide(id, user, head, choice.data);
         return new Response(null, {
           status: 303,
           headers: { Location: url.href },
@@ -697,6 +700,16 @@ class Adiunkt extends DurableObject<Env> {
         ...(r.media && { media: r.media.items }),
       });
     } catch {
+      if (url.pathname !== "/") return new Response(null, { status: 503 });
+      const outcome = await this.flow.reconcileDecision(id, user).catch(() => undefined);
+      console.warn({
+        agent: this.agent,
+        task: id.slice(0, 16),
+        method: req.method,
+        status: outcome ?? "review_unavailable",
+      });
+      if (outcome)
+        return renderReview(outcome === "approve" ? { merged: true } : { rejected: true });
       return renderReview({ error: true });
     }
   }

@@ -100,6 +100,25 @@ export class Workflow {
   canReview(r: Review, user: string) {
     return !this.s.prOnly && canReview(r, user, this.s.admin);
   }
+  async reconcileDecision(id: string, user: string) {
+    const current = await this.get(id);
+    if (!current || !this.canReview(current, user)) return;
+    if (current.stage === "approve" || current.stage === "reject") return current.stage;
+    if (current.stage !== "ready") return;
+    const stage = await this.s.git.disposition(id, current.number, current.head);
+    if (stage === "open") return;
+    const latest = await this.get(id);
+    if (
+      !latest ||
+      latest.head !== current.head ||
+      latest.number !== current.number ||
+      latest.stage !== "ready" ||
+      !this.canReview(latest, user)
+    )
+      return;
+    if (!this.busy.has(id) && !latest.escalation) await this.save({ ...latest, stage });
+    return stage;
+  }
   private async commit(r: Review, choice: Decision) {
     if (!this.canReview(r, r.sender)) throw new Error("Review unavailable");
     const effect = decisionEffect(r.stage, choice);

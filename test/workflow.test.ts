@@ -356,3 +356,19 @@ test("a duplicate discovers a PR already merged through GitHub", async () => {
   assert.deepEqual(revisions, [42]);
   assert.deepEqual(result, { text: "zmiany są już połączone z główną gałęzią." });
 });
+
+test("a lost merge response is reconciled without publishing again", async () => {
+  const { flow, state, published, reviews } = setup();
+  await flow.handle(job);
+  reportMail.parse(await flow.handle(job));
+  state.failOnce = true;
+  await assert.rejects(flow.decide(job.id, job.sender, "1", "approve"));
+  assert.equal(await flow.reconcileDecision(job.id, job.sender), undefined);
+  assert.equal(reviews.get(job.id)?.stage, "ready");
+  state.disposition = "approve";
+  assert.equal(await flow.reconcileDecision(job.id, admin), undefined);
+  assert.equal(await flow.reconcileDecision(job.id, job.sender), "approve");
+  assert.equal(reviews.get(job.id)?.stage, "approve");
+  await flow.decide(job.id, job.sender, "1", "approve");
+  assert.deepEqual(published, []);
+});
