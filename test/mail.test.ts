@@ -419,7 +419,12 @@ for (const [agent, policy] of paid ? smoke : scripted)
       }
       const page = await mf.dispatchFetch(admin, { headers: { cookie } });
       assert.equal(page.status, 200);
-      assert.ok((await page.text()).includes("Instalacja GitHub #42"));
+      const settingsHtml = await page.text();
+      assert.ok(settingsHtml.includes('href="https://github.com/' + repository + '"'));
+      assert.doesNotMatch(
+        settingsHtml,
+        /Instalacja GitHub #|publikacja po zatwierdzeniu|tylko pull request/i,
+      );
       const invitation = await mf.dispatchFetch(admin, {
         method: "POST",
         headers: { origin: root, cookie, "Content-Type": "application/x-www-form-urlencoded" },
