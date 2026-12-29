@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import type { github } from "../github.ts";
 import type { Entry, journal } from "../journal.ts";
+import type { MailImage } from "../mail-images.ts";
 import type { inference } from "../model.ts";
 import type { Inspect } from "../preview.ts";
 
@@ -119,6 +120,7 @@ export function trials(
     { task, trial }: TrialJob,
     options: {
       key: string | undefined;
+      image: (ref: MailImage) => Promise<string>;
       git: Pick<ReturnType<typeof github>, "snapshot" | "read" | "diff">;
       preview: Inspect | undefined;
       monthly: Budget;
@@ -154,6 +156,7 @@ export function trials(
           return shot;
         });
       const services = fresh(t, {
+        image: options.image,
         key: options.key,
         repository,
         prOnly: options.prOnly,

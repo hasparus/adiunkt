@@ -76,6 +76,11 @@ export function blockedMessage(r: Review) {
 }
 const problem = "nie udało się zakończyć kontroli zmian przed upływem czasu.";
 const maxAttempts = 5;
+function requestText(job: Job) {
+  if (job.images?.length) return { text: "Co mam sprawdzić na załączonym obrazie?", waiting: true };
+  return { text: job.issue ?? "Prześlij proszę wiadomość tekstową do 12 000 znaków." };
+}
+
 export class Workflow {
   constructor(services: Service) {
     this.s = services;
@@ -241,7 +246,7 @@ export class Workflow {
       delete r.grant;
       await this.save(r);
     }
-    if (!job.text) return { text: "Prześlij proszę odpowiedź w zwykłym tekście bez załączników." };
+    if (!job.text) return requestText(job);
     if (r.stage === "blocked" && r.questions) {
       return this.plan(job, { mode: "task", current: r, request: job.text });
     }
@@ -251,6 +256,10 @@ export class Workflow {
       [r.subject, r.summary, r.context, r.blocker].filter(Boolean).join("\n"),
       this.s.ask,
     );
+    if (job.htmlOnly && intent.kind === "decide")
+      return {
+        text: "Potwierdź decyzję w zwykłym tekście lub na stronie propozycji: " + this.link(id),
+      };
     if (r.stage === "blocked" && intent.kind === "revise") {
       const result = await this.plan(job, {
         mode: "task",
@@ -284,7 +293,7 @@ export class Workflow {
         });
       case "revise": {
         const work: Work = { mode: "task", current: r, request: intent.request };
-        if (intent.authorized && r.stage === "ready")
+        if (!job.htmlOnly && intent.authorized && r.stage === "ready")
           work.grant = {
             from: r.head,
             expires: ticket.expires,
@@ -524,8 +533,7 @@ export class Workflow {
         if (job.duplicate)
           return { text: "pracuję już nad tym zadaniem. dam znać w pierwotnym wątku." };
       }
-      if (!job.text)
-        return { text: "Prześlij proszę wiadomość tekstową do 12 000 znaków, bez załączników." };
+      if (!job.text) return requestText(job);
       return await this.plan(job, { mode: "task", request: job.text });
     } finally {
       try {

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { checkpoint, outcome, revision, type Checkpoint } from "../checkpoint.ts";
 import { modelReply } from "../conversation.ts";
 import { eventSchema } from "../journal.ts";
+import { references } from "../mail-images.ts";
 import { answer } from "../project.ts";
 
 const record = z.object({
@@ -17,7 +18,11 @@ export const page = z.object({
   events: z.array(record).min(1),
   next: z.int().nullable(),
 });
-const turn = z.object({ input: z.string(), answer: z.string().nullable() });
+const turn = z.object({
+  references: references.optional(),
+  input: z.string(),
+  answer: z.string().nullable(),
+});
 const prompt = z.object({
   mode: z.string(),
   base: revision.optional(),
@@ -78,6 +83,7 @@ export function trace(pages: z.input<typeof page>[]) {
 
 export function segment({ agent, task, events }: ReturnType<typeof thread>[number]) {
   let received;
+  let images;
   let original;
   let finalStage;
   const points: Point[] = [];
@@ -112,6 +118,7 @@ export function segment({ agent, task, events }: ReturnType<typeof thread>[numbe
     }
     if (event.kind === "turn") {
       const t = turn.parse(event);
+      images ??= t.references;
       const data = prompt.parse(JSON.parse(t.input));
       name = data.mode;
       if (data.mode === "task" || data.mode === "repair") {
@@ -193,6 +200,7 @@ export function segment({ agent, task, events }: ReturnType<typeof thread>[numbe
     agent,
     task,
     received,
+    ...(images && { images }),
     original,
     finalStage,
     points,

@@ -1,3 +1,4 @@
+import { Parser } from "htmlparser2";
 import PostalMime, { addressParser } from "postal-mime";
 import { z } from "zod";
 
@@ -5,9 +6,13 @@ import type { modelReply } from "./conversation.ts";
 
 import { digest } from "./auth.ts";
 import { incoming } from "./decisions.ts";
+import { parseImages, type MailImage } from "./mail-images.ts";
 import { attachment } from "./media.ts";
 import { ancestry, participants, redactAccess } from "./thread.ts";
 export type Job = {
+  images?: MailImage[];
+  htmlOnly?: boolean;
+  issue?: string;
   task?: string;
   duplicate?: boolean;
   cc?: string[];
@@ -68,6 +73,31 @@ function authenticated(header: string, bounce?: { domain: string; envelope: stri
   );
 }
 
+function caption(html: string) {
+  let text = "";
+  let hidden = 0;
+  const parser = new Parser({
+    onopentag(name, attributes) {
+      if (
+        hidden ||
+        ["head", "script", "style", "template", "blockquote"].includes(name) ||
+        "hidden" in attributes ||
+        attributes["aria-hidden"] === "true"
+      )
+        hidden++;
+      else if (["br", "p", "div", "li", "tr"].includes(name)) text += "\n";
+    },
+    onclosetag() {
+      if (hidden) hidden--;
+    },
+    ontext(value) {
+      if (!hidden) text += value;
+    },
+  });
+  parser.end(html);
+  return text.trim();
+}
+
 export async function receive(
   raw: ArrayBuffer | string,
   from: string,
@@ -120,6 +150,9 @@ export async function receive(
   const cc = participants([...values("to"), ...values("cc")], to, inbox, sender);
   if (cc.length >= 50) return null;
   const id = await digest(sender + " " + msg.messageId);
+  const files = await parseImages(msg.attachments);
+  const plain = msg.text?.trim();
+  const text = plain || (files?.length && msg.html ? caption(msg.html) : "");
   const job: Job = {
     id,
     messageId: msg.messageId,
@@ -127,13 +160,15 @@ export async function receive(
     ...ancestry(values("in-reply-to"), values("references")),
     sender,
     subject: msg.subject?.slice(0, 300) ?? "",
-    text:
-      msg.attachments.length > 0 || !msg.text?.trim() || msg.text.length > 12_000
-        ? null
-        : redactAccess(msg.text.trim()),
+    text: !files || !text || text.length > 12_000 ? null : redactAccess(text),
+    ...(!plain && text && { htmlOnly: true }),
+    ...(!files && {
+      issue:
+        "Prześlij proszę do 4 obrazów PNG, JPEG, GIF lub WebP, łącznie do 4 MB i do 25 megapikseli każdy, bez innych załączników.",
+    }),
   };
   if (route.kind === "reply") job.token = route.token;
-  return job;
+  return files?.length && text.length <= 12_000 ? { ...job, files } : job;
 }
 
 export const edits = z

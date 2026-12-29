@@ -1,6 +1,7 @@
 # Adiunkt
 
 Email a question or request a change. Adiunkt replies with an answer or opens a pull request.
+Attach or paste up to four PNG, JPEG, GIF or WebP images (4 MiB total, 25 megapixels each).
 It can run the app offline, measure the layout and share screenshots or a short recording.
 Then it accepts revisions and publication decisions by email or on a passkey-protected page.
 

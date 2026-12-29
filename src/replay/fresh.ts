@@ -12,6 +12,7 @@ import type { Trace } from "./trace.ts";
 import { inferenceCost, maxTokens } from "../budget.ts";
 import { snapshot } from "../checkpoint.ts";
 import { askUser, modelReply } from "../conversation.ts";
+import { visualInput, type MailImage } from "../mail-images.ts";
 import { addUsage, usage, meter } from "../meter.ts";
 import { inference } from "../model.ts";
 import {
@@ -70,6 +71,7 @@ export function fresh(
     cost: Usage;
     budget: NonNullable<Parameters<typeof inference>[1]>;
     record: (entry: Entry) => void;
+    image?: (ref: MailImage) => Promise<string>;
     artifact?: (id: string, data: string) => void;
   },
 ) {
@@ -79,6 +81,8 @@ export function fresh(
       const point = t.points.find((p) => p.seq === options.from);
       const start = point?.review.head ?? t.initial?.base;
       if (!start || !options.key) throw new Error("Missing revision or DeepSeek key");
+      const refs = t.images ?? [];
+      const references = yield* Effect.promise(() => visualInput(refs, options.image));
       const repo = yield* options.workspace(start, point?.review.base);
       const local = options.local ?? true;
       const prOnly = options.prOnly ?? point?.prOnly ?? t.points[0]?.prOnly ?? false;
@@ -172,6 +176,7 @@ export function fresh(
               content: [
                 { type: "text", text: payload },
                 ...photos.map((data) => ({ type: "image" as const, mimeType: "image/jpeg", data })),
+                ...references,
               ],
             },
             context,
@@ -209,7 +214,8 @@ export function fresh(
             session,
             model: provider.model.id,
             input: payload,
-            images: photos.length,
+            images: photos.length + refs.length,
+            ...(refs.length && { references: refs }),
             answer: response,
             ms: Date.now() - started,
             usage: cost,

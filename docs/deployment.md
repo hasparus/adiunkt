@@ -32,7 +32,7 @@ nubx cf queues create --queue-name adiunkt-failed
 nubx cf r2 buckets create --name adiunkt-previews
 ```
 
-Keep the bucket private. Screenshots are stored under `verified/`. This rule deletes them after 30 days
+Keep the bucket private. Incoming images use `mail/{inbox}/{sha256}` and remain available for follow-ups and replay until removed. Browser screenshots use `verified/`. This rule deletes them after 30 days
 and replaces any lifecycle rules already on the bucket:
 
 ```sh
