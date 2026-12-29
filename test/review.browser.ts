@@ -58,7 +58,13 @@ for (const [device, strategy] of [
         case "/media":
         case "/before":
         case "/after":
-          response.writeHead(200, { "Content-Type": "image/png" }).end(image);
+          if (request.url?.startsWith("/media")) {
+            response
+              .writeHead(200, { "Content-Type": "image/svg+xml" })
+              .end(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="900"><rect width="100%" height="100%" fill="white"/></svg>',
+              );
+          } else response.writeHead(200, { "Content-Type": "image/png" }).end(image);
           break;
         default:
           response.writeHead(404).end();
@@ -138,16 +144,18 @@ for (const [device, strategy] of [
     const y = photo.y + photo.height / 2;
     await (devices[device].hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
     await waitForClose();
-    assert.equal(await page.locator(".viewer").count(), 0);
+    assert.equal(await page.locator(".elb-content").count(), 0);
     assert.ok(await page.getByRole("button", { name: "Opublikuj" }).isEnabled());
-    const boxes = await Promise.all(
-      (await actions.all()).map(async (action) => {
-        const box = await action.boundingBox();
-        assert.ok(box);
-        assert.equal(box.width, box.height);
-        return { x: box.x + box.width / 2, y: box.y + box.height / 2, size: box.width };
-      }),
-    );
+    const centers = async () =>
+      Promise.all(
+        (await actions.all()).map(async (action) => {
+          const box = await action.boundingBox();
+          assert.ok(box);
+          assert.equal(box.width, box.height);
+          return { x: box.x + box.width / 2, y: box.y + box.height / 2, size: box.width };
+        }),
+      );
+    const boxes = await centers();
     assert.deepEqual(
       boxes.map((box) => box.size),
       [55, 55, 55, 63],
@@ -156,6 +164,19 @@ for (const [device, strategy] of [
       for (const b of boxes.slice(index + 1)) {
         assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= (a.size + b.size) / 2 + 12);
       }
+    }
+    if (!devices[device].hasTouch) {
+      await trigger.hover();
+      await waitForMotion();
+      const scale = async () =>
+        page.evaluate('Number(getComputedStyle(document.querySelector("footer > button")).scale)');
+      assert.equal(await scale(), 1.055);
+      await page.mouse.down();
+      await waitForMotion();
+      assert.equal(await scale(), 0.94);
+      await page.mouse.move(1, 1);
+      await page.mouse.up();
+      await waitForMotion();
     }
     await page.emulateMedia({ reducedMotion: "reduce" });
     await trigger.click();
@@ -180,9 +201,33 @@ for (const [device, strategy] of [
       await page.getByRole("button", { name: "Opublikuj" }).waitFor();
       assert.equal(await actions.count(), 3);
       assert.equal(await page.locator("footer a[target]").count(), 0);
+      const [reject, reply, approve] = await centers();
+      assert.ok(reject && reply && approve);
+      assert.equal(approve.x - reject.x, approve.y - reply.y);
+      assert.equal(approve.y - reject.y, approve.x - reply.x);
+      assert.ok(reject.x < reply.x && reply.x < approve.x);
+      assert.ok(Math.hypot(reject.x - reply.x, reject.y - reply.y) >= 88);
       if (media.length > 0) {
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        const thumbnail = page.locator("figure img");
+        const bounds = await thumbnail.boundingBox();
+        const label = await page.locator("figcaption").boundingBox();
+        assert.ok(bounds && label && label.y >= bounds.y + bounds.height);
         await page.getByRole("button", { name: "Powiększ: Widok" }).click();
+        await page.locator(".elb-media img").waitFor();
+        await page.evaluate("Promise.allSettled(document.getAnimations().map(a => a.finished))");
+        const photo = await page.locator(".elb-media img").boundingBox();
+        const caption = await page.locator(".elb-caption").boundingBox();
+        const viewport = page.viewportSize();
+        assert.ok(photo && caption && viewport);
+        assert.ok(photo.x >= 0 && photo.x + photo.width <= viewport.width);
+        assert.ok(photo.y >= 0 && photo.y + photo.height <= caption.y);
+        assert.ok(Math.abs(photo.width / photo.height - 1.6) < 0.01);
+        assert.equal(await page.locator(".elb-caption").textContent(), "Widok");
+        assert.equal(await page.locator(".elb-nav").count(), 0);
         await page.getByRole("button", { name: "Zamknij" }).click();
+        await page.locator("figure button:focus").waitFor();
+        assert.deepEqual(await thumbnail.boundingBox(), bounds);
       }
       await trigger.click();
       await cancel.click();
@@ -272,7 +317,12 @@ test("the board moves cards by drag and keyboard and restores a refused move", a
   await phone.locator(".lane").nth(2).locator(".handle").waitFor({ timeout: 3000 });
   assert.equal(await phone.evaluate("scrollY"), 0);
   await swipe("article:not(.overlay) h3", 120);
-  await phone.waitForFunction("scrollY > 0", undefined, { timeout: 3000 });
+  assert.ok(
+    await phone.evaluate(`scrollY > 0 || new Promise(resolve => {
+    addEventListener("scroll", () => resolve(scrollY > 0), {once:true});
+    setTimeout(() => resolve(false), 3000);
+  })`),
+  );
   assert.deepEqual(moves.slice(3), ["2," + id]);
 });
 
