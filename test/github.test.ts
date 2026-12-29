@@ -118,6 +118,10 @@ test("publication retry accepts only the merged task and revision", async (t) =>
   merged = false;
   await assert.rejects(git.publish("abc", 1, head));
 });
+test("a closed pull request without merge status is inconclusive", async (t) => {
+  t.mock.method(globalThis, "fetch", () => Response.json({ ...pr, state: "closed" }));
+  await assert.rejects(git.disposition("abc", 1, head), /Missing merge status/);
+});
 test("closing a task is scoped and safe to retry", async (t) => {
   let state = "open";
   t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) => {

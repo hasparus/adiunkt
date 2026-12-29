@@ -426,6 +426,7 @@ export function github(
     async disposition(id: string, number: number, expected: string) {
       const pr = await scopedPull(id, number, expected);
       if (pr.state === "open") return "open" as const;
+      if (pr.merged === undefined) throw new Error("Missing merge status");
       return pr.merged ? ("approve" as const) : ("reject" as const);
     },
     propose,
