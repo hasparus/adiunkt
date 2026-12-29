@@ -22,10 +22,7 @@ const image = Uint8Array.from(
 );
 const executablePath = process.env.CHROME_PATH;
 
-for (const [device, strategy] of [
-  ["Desktop Chrome", "svg"],
-  ["iPhone 13", "webgl"],
-] as const) {
+for (const device of ["Desktop Chrome", "iPhone 13"] as const) {
   test("review in Chromium with the " + device + " profile", async (t) => {
     const browser = await chromium.launch(
       executablePath ? { executablePath } : { channel: "chrome" },
@@ -105,10 +102,7 @@ for (const [device, strategy] of [
     const darkPage = await background();
     const darkInk = await ink();
     await page.reload();
-    await page
-      .locator('[data-glass-strategy="' + strategy + '"]')
-      .nth(3)
-      .waitFor();
+    await page.locator('[data-glass-strategy="webgl"]').nth(3).waitFor();
     const waitForTint = async (color: string) =>
       actions
         .first()
@@ -233,6 +227,29 @@ for (const [device, strategy] of [
       await cancel.click();
       await waitForClose();
     }
+    html = html.replace(
+      "</style>",
+      `
+      .proposal{background:linear-gradient(white calc(100svh - 159px),black 0)}
+      .proposal>*{visibility:hidden}
+    </style>`,
+    );
+    await page.reload();
+    await page.locator('footer.ready [data-glass-strategy="webgl"]').first().waitFor();
+    await waitForMotion();
+    const lens = await page
+      .locator("footer>a")
+      .screenshot({ scale: "css", animations: "disabled" });
+    const contrast = await page.evaluate<number>(`(async () => {
+      const image = new Image();
+      image.src = "data:image/png;base64,${lens.toString("base64")}";
+      await image.decode();
+      const context = document.createElement("canvas").getContext("2d");
+      context.drawImage(image, 0, 0);
+      const brightness = x => context.getImageData(x, 13, 1, 1).data[1];
+      return brightness(27) - brightness(9);
+    })()`);
+    assert.ok(contrast > 20, "The lens should bend a horizontal edge at the rim: " + contrast);
     assert.deepEqual(errors, []);
   });
 }

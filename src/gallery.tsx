@@ -179,7 +179,9 @@ function GlassActions({ actions }: { actions: Element[] }) {
         blur={1}
         iosMinBlur={1}
         borderColor="transparent"
-        lensOptions={{ sheenWidth: 1, sheen: 0.15, glow: 0.02, bend: 0.2 }}
+        renderer="webgl"
+        displacementScale={60}
+        lensOptions={{ sheenWidth: 1, sheen: 0.15, glow: 0.02, bend: 0.32, bendWidth: 0.28 }}
         onDiagnosticsChange={reveal}
         backdropSelector=".proposal"
         backdropVersion={scheme}
