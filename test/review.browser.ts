@@ -10,6 +10,7 @@ import { boardPage } from "../src/board-page.tsx";
 import { usage } from "../src/meter.ts";
 import { debuggerPage } from "../src/replay/dashboard.tsx";
 import { renderReview } from "../src/review.tsx";
+import { settings } from "../src/settings.ts";
 import { database } from "./journal.ts";
 
 const gallery = await readFile("dist/gallery/gallery.js");
@@ -443,4 +444,47 @@ test("the debugger submits the selected message with a same-origin POST", async 
   assert.equal(form.get("from"), "email");
   assert.equal(form.get("message"), "1");
   assert.ok(z.uuid().safeParse(form.get("nonce")).success);
+});
+
+test("saving inbox settings preserves the origin and separate sender addresses", async (t) => {
+  const browser = await chromium.launch(
+    executablePath ? { executablePath } : { channel: "chrome" },
+  );
+  t.after(async () => browser.close());
+  const page = await browser.newPage({ javaScriptEnabled: false });
+  const url = new URL("https://example.org/admin?edit=agent");
+  const inbox = {
+    name: "agent",
+    repository: "owner/repo",
+    senders: ["first@example.org"],
+    policy: "review" as const,
+    instructions: "",
+    active: true,
+    sandbox: false,
+    revision: 1,
+    legacy: false,
+    installation: 42,
+  };
+  const response = await settings(
+    new Request(url),
+    { ORIGIN: url.origin, ADMIN_EMAIL: "admin@example.org", GITHUB: { save: async () => inbox } },
+    [inbox],
+    async () => "",
+    true,
+  );
+  const body = await response.text();
+  await page.route(url.href, async (route) => {
+    if (route.request().method() === "POST") await route.fulfill({ status: 204 });
+    else await route.fulfill({ headers: Object.fromEntries(response.headers), body });
+  });
+  await page.goto(url.href);
+  await page.getByLabel("Dozwolone adresy e-mail").fill("first@example.org\nsecond@example.org");
+  const [request] = await Promise.all([
+    page.waitForRequest((r) => r.method() === "POST"),
+    page.getByRole("button", { name: "Zapisz" }).click(),
+  ]);
+  assert.equal(request.headers().origin, url.origin);
+  const fields = new URLSearchParams(request.postData() ?? "");
+  assert.equal(fields.get("policy"), "review");
+  assert.equal(fields.get("senders"), "first@example.org\r\nsecond@example.org");
 });

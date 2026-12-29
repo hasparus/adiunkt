@@ -149,7 +149,7 @@ ${error ? '<p role="alert">' + error + "</p>" : url.searchParams.has("saved") ? 
 <input type="hidden" name="revision" value="${selected?.revision ?? 0}">
 ${
   selected
-    ? `<small><a href="https://github.com/${selected.repository}">${selected.repository}</a> · ${policy === "review" ? "publikacja po zatwierdzeniu" : "tylko pull request"}</small>`
+    ? `<small><a href="https://github.com/${selected.repository}">${selected.repository}</a></small>`
     : `<label>Nazwa<span class="row"><input name="name" required maxlength="15" pattern="[a-z][a-z0-9\\-]{0,14}" value="${field("name")}"><span>@${domain}</span></span></label>
 <label>Repozytorium<input name="repository" required placeholder="owner/repo" value="${field("repository")}"></label>
 <a href="https://github.com/settings/installations" target="_blank" rel="noreferrer">Zarządzaj dostępem na GitHubie ↗</a>`
@@ -157,11 +157,7 @@ ${
 ${
   manage
     ? selected
-      ? `<br><small>${
-          pending
-            ? 'Brak potwierdzenia dostępu. <a href="https://github.com/apps/adiunkt/installations/new" target="_blank" rel="noreferrer">Nadaj dostęp w GitHubie</a>, a potem aktywuj skrzynkę.'
-            : "Instalacja GitHub #" + selected.installation
-        }</small>
+      ? `${pending ? '<br><small>Brak potwierdzenia dostępu. <a href="https://github.com/apps/adiunkt/installations/new" target="_blank" rel="noreferrer">Nadaj dostęp w GitHubie</a>, a potem aktywuj skrzynkę.</small>' : ""}
 <input type="hidden" name="name" value="${selected.name}">
 <input type="hidden" name="repository" value="${selected.repository}">
 <input type="hidden" name="policy" value="${selected.policy}">
@@ -182,7 +178,7 @@ ${invitation ? '<label>Link do przekazania prywatnie · ważny 15 minut<input re
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "Cache-Control": "no-store",
-        "Referrer-Policy": "no-referrer",
+        "Referrer-Policy": "same-origin",
         "Content-Security-Policy":
           "default-src 'none'; script-src 'nonce-" +
           nonce +
