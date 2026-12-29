@@ -210,6 +210,7 @@ async function runtime(handler: (request: Request) => Promise<Response>, seed = 
             DevServer: { type: "durable-object", worker: "mail", exportName: "DevServer" },
             Inboxes: { type: "durable-object", worker: "mail", exportName: "Poppy" },
             JOBS: { type: "queue", name: "jobs" },
+            SHOTS: { type: "r2", name: "test-images" },
           },
           exports: {
             DevServer: { type: "durable-object", storage: "sqlite" },
@@ -479,13 +480,41 @@ for (const [agent, policy] of paid ? smoke : scripted)
         assert.ok(outbox[1]?.replyTo?.startsWith("smoke+"));
         return;
       }
-      await send("sharing", "Dodaj udostępnianie.");
+      const png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+      const sharing = async (id: string, message = "Dodaj udostępnianie.", image = png) =>
+        send(
+          id,
+          [
+            "--part",
+            agent === "new-inbox"
+              ? "Content-Type: text/html; charset=utf-8"
+              : "Content-Type: text/plain; charset=utf-8",
+            "",
+            agent === "new-inbox"
+              ? "<style>ignoredStyle</style><p>" + message + '</p><img src="cid:photo">'
+              : message,
+            "--part",
+            "Content-Type: image/png",
+            "Content-ID: <photo>",
+            "Content-Disposition: " +
+              (policy === "review" ? "inline" : "attachment") +
+              '; filename="image.png"',
+            "Content-Transfer-Encoding: base64",
+            "",
+            image,
+            "--part--",
+          ].join("\r\n"),
+          ['Content-Type: multipart/mixed; boundary="part"'],
+        );
+      await sharing("sharing");
       await wait(() => sends === 2);
       assert.equal(events.length, 0);
       gate.dispatchEvent(new Event("accept"));
       await wait(() => outbox.length === 2);
       assert.deepEqual(events, ["receipt", "deepseek", "reply"]);
       assert.match(inputs[0] ?? "", /ask_user/);
+      assert.doesNotMatch(inputs[0] ?? "", /ignoredStyle|cid:photo/);
       assert.match(inputs[0] ?? "", /pullRequest/);
       assert.doesNotMatch(inputs[0] ?? "", /interpret:|permission:|audit:|verify:/);
       assert.match(outbox[0]?.text ?? "", /mam twoją wiadomość/);
@@ -513,6 +542,7 @@ for (const [agent, policy] of paid ? smoke : scripted)
         "deepseek",
         "reply",
       ]);
+      for (const input of inputs) assert.ok(input.includes("data:image/png;base64," + png));
       assert.match(inputs[1] ?? "", /Dodaj udostępnianie/);
       assert.match(inputs[1] ?? "", /który produkt/);
       assert.match(inputs[1] ?? "", /UNO, Udostępnij/);
@@ -523,9 +553,15 @@ for (const [agent, policy] of paid ? smoke : scripted)
       assert.doesNotMatch(inputs[3] ?? "", /Pisz krótko|pullRequest|interpret:|permission:/);
       assert.ok(outbox[3]?.text.includes(summary.toLowerCase()));
       const id = await digest(sender + " <sharing@example.org>");
-      const history = await read(root + "/sessions/" + agent + "?task=" + id, cookie);
+      const sessionUrl = root + "/sessions/" + agent + "?task=" + id;
+      await t.waitFor(async () => {
+        const session = sessionPage.parse(await (await read(sessionUrl, cookie)).json());
+        assert.equal(session.events.at(-1)?.event.stage, policy === "review" ? "ready" : "pr");
+      });
+      const history = await read(sessionUrl, cookie);
       assert.equal(history.status, 200);
       const messages = thread([sessionPage.parse(await history.json())]);
+      assert.ok(!JSON.stringify(messages).includes(png));
       const reply = messages[1];
       assert.ok(reply);
       const recordedTask = segment(reply);
@@ -622,6 +658,7 @@ for (const [agent, policy] of paid ? smoke : scripted)
         });
         missingRevision = false;
         assert.equal(trialInputs.length, 4);
+        for (const input of trialInputs) assert.ok(input.includes("data:image/png;base64," + png));
         assert.match(trialInputs[0] ?? "", /UNO, Udostępnij/);
         assert.match(trialInputs[2] ?? "", /Udostępnij/);
         assert.match(trialInputs[3] ?? "", /Udostępnij/);
@@ -654,8 +691,8 @@ for (const [agent, policy] of paid ? smoke : scripted)
           i < 2 ? "<sharing@example.org>" : "<answer@example.org>",
         );
       }
-      await send("sharing", "Dodaj udostępnianie.");
-      await send("second-copy", "Dodaj udostępnianie.");
+      await sharing("sharing");
+      await sharing("second-copy");
       await wait(() => outbox.length === 6);
       assert.deepEqual(events.slice(9), ["receipt", "reply"]);
       assert.equal(inputs.length, 4);
@@ -685,8 +722,20 @@ for (const [agent, policy] of paid ? smoke : scripted)
         assert.match(inputs[5] ?? "", /interpret:/);
         assert.doesNotMatch(inputs[5] ?? "", /permission:|pullRequest/);
         assert.match(inputs[6] ?? "", /permission:/);
-        assert.doesNotMatch(inputs[6] ?? "", /Pisz krótko|interpret:|pullRequest/);
+        assert.doesNotMatch(inputs[6] ?? "", /Pisz krótko|interpret:|pullRequest|data:image/);
       } else assert.ok(!events.includes("merge"));
+      if (agent === "poppy") {
+        await sharing("invalid", "Dodaj zdjęcie", btoa("invalid"));
+        await wait(() => outbox.length === 12);
+        assert.match(outbox[11]?.text ?? "", /png, jpeg/i);
+        await sharing("image-only", "");
+        await wait(() => outbox.length === 14);
+        assert.match(outbox[13]?.text ?? "", /co mam sprawdzić/);
+        assert.equal(inputs.length, 7);
+        await send("describe", "Gdzie jest przycisk?", ["In-Reply-To: <out-14@example.org>"]);
+        await wait(() => outbox.length === 16);
+        assert.ok(inputs[7]?.includes("data:image/png;base64," + png));
+      }
       const single = await read(preferences);
       assert.equal(single.status, 200);
       const html = await single.text();

@@ -23,6 +23,7 @@ import { previewTool, type PreviewEnv } from "./dev-server.ts";
 import { github, installationToken } from "./github.ts";
 import { name, type Inbox } from "./inboxes.ts";
 import { journal } from "./journal.ts";
+import { mailboxImages, recentImages, visualInput, type MailImage } from "./mail-images.ts";
 import { attachments, captureId, contentType, type Media } from "./media.ts";
 import { meter, usage, addUsage } from "./meter.ts";
 import { enabled, inference } from "./model.ts";
@@ -93,6 +94,7 @@ class Adiunkt extends DurableObject<Env> {
   }
   private readonly history = journal(this.ctx.storage.sql);
   private readonly current = new AsyncLocalStorage<string>();
+  private readonly incoming = new AsyncLocalStorage<MailImage[]>();
   async accept(account: Inbox, job: Job) {
     this.bind(account);
     await this.tasks.accept(job);
@@ -166,6 +168,7 @@ class Adiunkt extends DurableObject<Env> {
     this.bind(account);
     await this.trials.execute(job, {
       key: this.replayKey,
+      image: mailboxImages(this.env.SHOTS, this.agent).read,
       git: this.git,
       monthly: this.monthly,
       prOnly: this.prOnly,
@@ -224,6 +227,16 @@ class Adiunkt extends DurableObject<Env> {
       base && this.profile.instructions
         ? { ...input, preferences: this.profile.instructions }
         : input;
+    const task = this.current.getStore();
+    const kv = this.ctx.storage.kv;
+    const refs =
+      task && (base || input.mode === "audit")
+        ? recentImages(
+            kv.get<MailImage[]>("references:" + task) ?? [],
+            this.incoming.getStore() ?? [],
+          )
+        : [];
+    if (task && base && refs.length) kv.put("references:" + task, refs);
     const system = preamble(this.agent, this.profile.repository, input.mode);
     const session = await this.harness.sessions.create({
       agent: { instructions: system, ...(!base && { tools: [], maxTurns: 1 }) },
@@ -240,6 +253,7 @@ class Adiunkt extends DurableObject<Env> {
           session.prompt([
             { type: "text", text: JSON.stringify(payload) },
             ...images.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
+            ...(await visualInput(refs, mailboxImages(this.env.SHOTS, this.agent).read)),
           ]),
         );
         const question = base && this.ctx.storage.kv.get("ask:" + session.id);
@@ -256,7 +270,8 @@ class Adiunkt extends DurableObject<Env> {
             session: session.id,
             model: this.provider.model.id,
             input: JSON.stringify(payload),
-            images: images.length,
+            images: images.length + refs.length,
+            ...(refs.length && { references: refs }),
             answer: response,
             ms: Date.now() - start,
             usage: costs,
@@ -428,7 +443,9 @@ class Adiunkt extends DurableObject<Env> {
       let fallback: Stage = "failed";
       try {
         const sent = await this.current.run(id, async () =>
-          meter.run(costs, async () => this.deliver(job, attempt)),
+          this.incoming.run(job.images ?? [], async () =>
+            meter.run(costs, async () => this.deliver(job, attempt)),
+          ),
         );
         fallback = sent ? (job.text && attempt < 17 ? "done" : "failed") : "working";
         return sent;
@@ -488,6 +505,11 @@ class Adiunkt extends DurableObject<Env> {
       token,
       Boolean(response.waiting || response.failed),
     );
+    if (response.waiting && !job.text && "images" in job && job.images) {
+      const key = "references:" + (this.current.getStore() ?? job.id);
+      const kv = this.ctx.storage.kv;
+      kv.put(key, recentImages(kv.get<MailImage[]>(key) ?? [], job.images));
+    }
     if (response.waiting)
       this.ctx.storage.kv.put("waiting:" + (this.current.getStore() ?? job.id), response.text);
     if (response.waiting || response.failed)
@@ -683,7 +705,7 @@ export { Adiunkt as Poppy };
 const handler = {
   async email(mail, env) {
     const slug = name.safeParse(mail.to.toLowerCase().split(/[+@]/)[0]);
-    if (!enabled(env) || mail.rawSize > 500_000 || !slug.success) {
+    if (!enabled(env) || mail.rawSize > 6 * 1024 * 1024 || !slug.success) {
       mail.setReject("Unavailable or oversized");
       return;
     }
@@ -702,8 +724,14 @@ const handler = {
         ? account.senders.filter((sender) => sender !== env.ADMIN_EMAIL)
         : [],
     );
-    if (job) await env.Inboxes.getByName(objectName(account)).accept(account, job);
-    else {
+    if (job) {
+      const inbox = env.Inboxes.getByName(objectName(account));
+      if ("files" in job) {
+        const { files, ...message } = job;
+        const images = await mailboxImages(env.SHOTS, account.name).store(files);
+        await inbox.accept(account, { ...message, images });
+      } else await inbox.accept(account, job);
+    } else {
       event(account.name, "intake_rejected");
       mail.setReject("Message did not pass sender or authentication checks");
     }

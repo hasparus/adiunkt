@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { Checkpoint, Outcome } from "./checkpoint.ts";
+import type { MailImage } from "./mail-images.ts";
 import type { Usage } from "./meter.ts";
 
 export type Entry =
@@ -21,6 +22,7 @@ export type Entry =
       session?: string;
       input: string;
       images: number;
+      references?: MailImage[];
       answer: string | null;
       ms: number;
       usage: Usage;

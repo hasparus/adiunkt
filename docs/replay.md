@@ -14,6 +14,8 @@ Run history and exports stay separate from the task. Use **Run JSON** for the CL
 Captures expire after 14 days. The admin interface and CLI both use the same workflow,
 model tools and verifier. Local runs use Git and Docker instead of Cloudflare.
 
+Live dashboard runs load the original email images from private R2 storage. JSON exports contain references only. Use the dashboard for live runs with email images. Recorded replay works offline.
+
 Counts use each task’s latest status across the selected inbox. Completed tasks include
 replies, PRs and publications. Errors during a task appear in the timeline, even after a
 successful retry. Check the reply itself for correctness.

@@ -152,6 +152,7 @@ export function board(
               job.subject.toLowerCase().trim(),
               job.text.trim().normalize("NFC"),
               job.cc?.toSorted() ?? [],
+              ...(job.images?.map((image) => image.hash) ?? []),
             ]),
           ))
         : null;
