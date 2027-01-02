@@ -1,24 +1,51 @@
-import { createRegistry, type ToolRegistration } from "@earendil-works/pi-durable";
+import {
+  createRegistry,
+  defineTask,
+  hookTask,
+  hook,
+  GenerationTask,
+  type ToolRegistration,
+} from "@earendil-works/pi-durable";
 import { arr, bool, int, nullable, obj, opt, str } from "@earendil-works/pi-schema";
 
 import type { Entry } from "./journal.ts";
 
 import { askUser } from "./conversation.ts";
+import { diagnostic, InspectionError, type Stop } from "./inspection.ts";
 import { inspection, tooling, type Inspect } from "./preview.ts";
 
 type Project = {
-  session: (id: string) => Promise<{ base: string; scope: string }>;
+  session: (id: string) => Promise<{ base: string; scope: string; task?: string | undefined }>;
   opened: (id: string, path: string) => void;
   question: (id: string, request: { ask_user: string[] }) => void;
   read: (base: string, path: string) => Promise<string | null>;
   task: () => string | undefined;
   record: (id: string, event: Entry) => void;
   local: boolean;
-  preview: (scope: string) => Inspect;
+  stopped: (session: string) => Stop | undefined;
+  stop: (session: string, reason: Stop) => void;
+  preview: (scope: string, retry: (reason: string) => void) => Inspect;
 };
 
-function category(error: unknown) {
-  if (!(error instanceof Error)) return "unknown";
+const stopPreview = defineTask<null, { phase: "stop" }, { terminate: true }>({
+  name: "adiunkt.stopPreview",
+  version: 1,
+  initial: () => ({ phase: "stop" }),
+  phases: {
+    stop: (_task, runtime, context) =>
+      runtime.commit(
+        () => ({
+          status: "terminal",
+          outcome: { status: "completed", result: { terminate: true } },
+        }),
+        context,
+      ),
+  },
+  abort: (_task, runtime, context) =>
+    runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+});
+
+function category(error: Error) {
   if (/archive|checkout/i.test(error.message)) return "checkout";
   if (/budget/i.test(error.message)) return "budget";
   if (/dev server|browser output/i.test(error.message)) return "browser";
@@ -35,8 +62,8 @@ export function tools(project: Project) {
     replay: "safe",
     execute: async ({ path }, { conversationId }) => {
       const session = String(conversationId);
-      const { base } = await project.session(session);
-      const id = project.task();
+      const { base, task } = await project.session(session);
+      const id = task ?? project.task();
       let content;
       try {
         content = await project.read(base, path);
@@ -75,20 +102,53 @@ export function tools(project: Project) {
     replay: "safe",
     execute: async (input, { conversationId }) => {
       const session = String(conversationId);
-      const { base, scope } = await project.session(session);
-      const id = project.task();
+      const { base, scope, task } = await project.session(session);
+      const id = task ?? project.task();
       const request = JSON.stringify(input);
-      let result;
-      try {
-        result = await project.preview(scope)(base, inspection.parse(input));
-      } catch (error) {
+      const failed = (reason: string, detail: string) => {
         if (id)
           project.record(id, {
             kind: "inspect_failed",
             session,
             base,
             request,
-            category: category(error),
+            category: reason,
+            detail: diagnostic(detail),
+          });
+      };
+      const halt = {
+        control: { terminate: true },
+        output: [{ type: "text" as const, text: "Preview stopped." }],
+      };
+      if (project.stopped(session)) return halt;
+      let result;
+      try {
+        result = await project.preview(scope, (reason) => failed("retry", reason))(
+          base,
+          inspection.parse(input),
+        );
+      } catch (error) {
+        if (error instanceof InspectionError) {
+          failed(error.fault, error.message);
+          if (error.fault === "application")
+            return {
+              output: [
+                {
+                  type: "text",
+                  text: "Inspection failed. Check the application startup and requested selectors before trying again.",
+                },
+              ],
+            };
+          project.stop(session, error.fault);
+          return halt;
+        }
+        if (id)
+          project.record(id, {
+            kind: "inspect_failed",
+            session,
+            base,
+            request,
+            category: error instanceof Error ? category(error) : "unknown",
           });
         throw error;
       }
@@ -128,6 +188,15 @@ export function tools(project: Project) {
   };
   registry.install({
     name: "adiunkt",
+    tasks: [stopPreview],
+    hooks: [
+      hook(GenerationTask, {
+        afterTools: (_assistant, results, api) =>
+          results.length > 1 && project.stopped(String(api.conversationId))
+            ? { tasks: [hookTask(stopPreview, null)] }
+            : undefined,
+      }),
+    ],
     tools: project.local ? [read, inspect, ask] : [read, ask],
   });
   return registry;

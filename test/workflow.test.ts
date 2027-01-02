@@ -372,3 +372,16 @@ test("a lost merge response is reconciled without publishing again", async () =>
   await flow.decide(job.id, job.sender, "1", "approve");
   assert.deepEqual(published, []);
 });
+
+test("preview exhaustion preserves the proposal and explains which limit was reached", async () => {
+  const { flow, published } = setup();
+  await flow.handle(job);
+  const mail = await flow.timeout(job, undefined, "task-limit");
+  assert.match(mail.text, /#42/);
+  assert.match(mail.text, /limit podglądów dla tego zadania/);
+  assert.equal((await flow.get(job.id))?.stage, "blocked");
+  assert.deepEqual(published, []);
+  const shared = await flow.timeout({ ...job, id: "another" }, undefined, "shared-limit");
+  assert.match(shared.text, /wspólny limit/);
+  assert.doesNotMatch(shared.text, /odpowiedz/i);
+});

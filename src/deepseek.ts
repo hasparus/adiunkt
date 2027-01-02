@@ -1,8 +1,10 @@
+import type { EntryRecord } from "@earendil-works/pi-durable";
+
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 
 import { inferenceCost, maxTokens, reserve, settle } from "./budget.ts";
-import { meter } from "./meter.ts";
+import { meter, usage } from "./meter.ts";
 
 type Ledger = {
   get: (key: string) => number | undefined;
@@ -110,4 +112,24 @@ export function budgetedFlash(account?: Budget) {
     return result;
   };
   return provider;
+}
+
+export function sessionUsage(entries: readonly EntryRecord[]) {
+  const total = usage();
+  for (const entry of entries) {
+    for (const message of entry.model ?? []) {
+      if (message.role !== "assistant") continue;
+      total.calls++;
+      const { input, cacheRead, cacheWrite, output } = message.usage;
+      if (input + cacheRead + cacheWrite === 0 || output === 0) {
+        total.missing++;
+        continue;
+      }
+      total.input += input + cacheWrite;
+      total.cached += cacheRead;
+      total.output += output;
+      total.nano += inferenceCost(input + cacheWrite, cacheRead, output);
+    }
+  }
+  return total;
 }

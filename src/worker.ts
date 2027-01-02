@@ -11,17 +11,18 @@ import type { Notice } from "./admin.ts";
 import type { GitHub } from "./github-service.ts";
 
 import { identity, type Viewer } from "./access.ts";
-import { loginPage } from "./auth.ts";
+import { digest, loginPage } from "./auth.ts";
 import { validEmoji } from "./avatar.ts";
 import { board, event, type Stage } from "./board.ts";
 import { reserveBrowser } from "./browser-budget.ts";
 import { snapshot } from "./checkpoint.ts";
 import { askUser, failure, lowercase, modelReply, outgoing } from "./conversation.ts";
 import { replyAddress, type Prompt } from "./decisions.ts";
-import { budget } from "./deepseek.ts";
+import { budget, sessionUsage } from "./deepseek.ts";
 import { previewTool, type PreviewEnv } from "./dev-server.ts";
 import { github, installationToken } from "./github.ts";
 import { name, type Inbox } from "./inboxes.ts";
+import { InspectionError, type Stop } from "./inspection.ts";
 import { journal } from "./journal.ts";
 import { mailboxImages, recentImages, visualInput, type MailImage } from "./mail-images.ts";
 import { attachments, captureId, contentType, type Media } from "./media.ts";
@@ -93,6 +94,7 @@ class Adiunkt extends DurableObject<Env> {
     return senders(this.profile, this.env);
   }
   private readonly history = journal(this.ctx.storage.sql);
+  private readonly delivery = new AsyncLocalStorage<string>();
   private readonly current = new AsyncLocalStorage<string>();
   private readonly incoming = new AsyncLocalStorage<MailImage[]>();
   async accept(account: Inbox, job: Job) {
@@ -189,13 +191,28 @@ class Adiunkt extends DurableObject<Env> {
       maxTurns: 25,
     },
     harness: async ({ storage, context, instrument }) => {
+      if (!this.account) {
+        const { name } = this.ctx.id;
+        if (!name) throw new Error("Missing inbox name");
+        const account = await this.env.GITHUB.lookup(
+          name === original ? undefined : name.slice("inbox:".length),
+        );
+        if (!account) throw new Error("Missing inbox");
+        this.bind(account);
+      }
+      const { kv } = this.ctx.storage;
       const registry = tools({
+        stopped: (id) => kv.get<Stop>("stop:" + id),
+        stop: (id, reason) => kv.put("stop:" + id, reason),
         session: async (id) => {
           const values = await this.ctx.storage.get<string>(["snapshot:" + id, "scope:" + id]);
+          const revision = kv.get<number>("settings:" + id);
+          if (revision !== undefined && revision !== this.profile.revision)
+            throw new Error("Inbox settings changed");
           const base = values.get("snapshot:" + id);
           const scope = values.get("scope:" + id);
           if (!base || !scope) throw new Error("Missing session");
-          return { base, scope };
+          return { base, scope, task: kv.get<string>("task:" + id) };
         },
         question: (id, request) => this.ctx.storage.kv.put("ask:" + id, request),
         opened: (id, path) => {
@@ -207,13 +224,14 @@ class Adiunkt extends DurableObject<Env> {
         record: this.history.record,
         read: this.git.read,
         local: this.local,
-        preview: (scope) =>
+        preview: (scope, retry) =>
           previewTool(
             { DevServer: this.env.DevServer, REPOSITORY: this.profile.repository },
             scope,
             this.git,
             this.ctx.storage.kv,
             this.token,
+            retry,
           ),
       });
       return Harness.open(storage, instrument({ models: this.provider.models, registry }), context);
@@ -228,7 +246,7 @@ class Adiunkt extends DurableObject<Env> {
         ? { ...input, preferences: this.profile.instructions }
         : input;
     const task = this.current.getStore();
-    const kv = this.ctx.storage.kv;
+    const { kv } = this.ctx.storage;
     const refs =
       task && (base || input.mode === "audit")
         ? recentImages(
@@ -238,24 +256,49 @@ class Adiunkt extends DurableObject<Env> {
         : [];
     if (task && base && refs.length) kv.put("references:" + task, refs);
     const system = preamble(this.agent, this.profile.repository, input.mode);
-    const session = await this.harness.sessions.create({
-      agent: { instructions: system, ...(!base && { tools: [], maxTurns: 1 }) },
-    });
-    const key = "snapshot:" + session.id;
-    if (base)
-      await this.ctx.storage.put({ [key]: base, ["scope:" + session.id]: scope ?? session.id });
+    const delivery = this.delivery.getStore();
+    if (!delivery) throw new Error("Missing delivery");
+    const operationId = await digest(
+      JSON.stringify([delivery, task, this.profile.revision, system, payload, scope, refs, images]),
+    );
+    const key = "prompt:" + delivery;
+    const pending = kv.get<{ operationId: string; session: string; recorded?: boolean }>(key);
+    if (pending && pending.operationId !== operationId) this.clearPrompt(delivery);
+    const session =
+      pending?.operationId === operationId
+        ? this.harness.sessions.get(pending.session)
+        : await this.harness.sessions.create({
+            agent: { instructions: system, ...(!base && { tools: [], maxTurns: 1 }) },
+          });
+    if (base) {
+      kv.put("settings:" + session.id, this.profile.revision);
+      kv.put("snapshot:" + session.id, base);
+      kv.put("scope:" + session.id, scope ?? session.id);
+      if (task) kv.put("task:" + session.id, task);
+    }
+    const recorded = pending?.operationId === operationId && pending.recorded;
+    if (!recorded) kv.put(key, { session: session.id, operationId });
     try {
       const start = Date.now();
       const costs = usage();
       let response: string | null = null;
       try {
         const result = await meter.run(costs, async () =>
-          session.prompt([
-            { type: "text", text: JSON.stringify(payload) },
-            ...images.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
-            ...(await visualInput(refs, mailboxImages(this.env.SHOTS, this.agent).read)),
-          ]),
+          session.prompt(
+            [
+              { type: "text", text: JSON.stringify(payload) },
+              ...images.map((data) => ({ type: "image" as const, data, mimeType: "image/jpeg" })),
+              ...(await visualInput(refs, mailboxImages(this.env.SHOTS, this.agent).read)),
+            ],
+            { operationId },
+          ),
         );
+        if (!recorded && pending?.operationId === operationId && this.env.BILLING === "deepseek") {
+          const recovered = sessionUsage(await session.messages());
+          if (recovered.calls > costs.calls) Object.assign(costs, recovered);
+        }
+        const stop = kv.get<Stop>("stop:" + session.id);
+        if (stop) throw new InspectionError(stop, "Preview stopped");
         const question = base && this.ctx.storage.kv.get("ask:" + session.id);
         response = question ? JSON.stringify(question) : (result.text ?? null);
         if (result.status !== "done" || !response) throw new Error("Incomplete response");
@@ -263,7 +306,7 @@ class Adiunkt extends DurableObject<Env> {
         const total = meter.getStore();
         if (total) addUsage(total, costs);
         const id = this.current.getStore();
-        if (id)
+        if (id && !recorded) {
           this.history.record(id, {
             kind: "turn",
             system,
@@ -276,6 +319,8 @@ class Adiunkt extends DurableObject<Env> {
             ms: Date.now() - start,
             usage: costs,
           });
+          kv.put(key, { session: session.id, operationId, recorded: true });
+        }
       }
       const output = modelReply(response);
       if (base && !askUser.safeParse(output).success) {
@@ -292,15 +337,19 @@ class Adiunkt extends DurableObject<Env> {
           );
       }
       return output;
-    } finally {
-      if (base)
-        await this.ctx.storage.delete([
-          key,
-          "scope:" + session.id,
-          "ask:" + session.id,
-          "read:" + session.id,
-        ]);
+    } catch (error) {
+      if (!(error instanceof InspectionError)) this.clearPrompt(delivery);
+      throw error;
     }
+  }
+  private clearPrompt(delivery: string) {
+    const { kv } = this.ctx.storage;
+    const key = "prompt:" + delivery;
+    const pending = kv.get<{ session: string }>(key);
+    if (!pending) return;
+    for (const prefix of ["snapshot", "scope", "task", "ask", "read", "stop", "settings"])
+      kv.delete(prefix + ":" + pending.session);
+    kv.delete(key);
   }
   private get admin() {
     return this.env.ADMIN_EMAIL;
@@ -384,6 +433,8 @@ class Adiunkt extends DurableObject<Env> {
           kind: "error",
           category: error instanceof Error ? error.name : "unknown",
         });
+      if (error instanceof InspectionError && error.fault !== "application")
+        return this.flow.timeout(job, undefined, error.fault);
       await this.ctx.storage.put(
         "failure:" + job.id,
         failure(error instanceof Error ? error : new Error("Unhandled failure")),
@@ -480,14 +531,18 @@ class Adiunkt extends DurableObject<Env> {
       if (job.notice === "login") return true;
       response = { text: job.text, ...(job.media && { media: job.media }) };
     } else if (!response) {
-      const result = await this.processJob(job);
-      if (result === "ignore") return true;
+      const result = await this.delivery.run(job.id, async () => this.processJob(job));
+      if (result === "ignore") {
+        this.clearPrompt(job.id);
+        return true;
+      }
       if (result === "pending" && attempt < 17) return false;
       response =
         result === "pending"
           ? await this.flow.timeout(job, this.ctx.storage.kv.get<string>("failure:" + job.id))
           : result;
       await this.ctx.storage.put(key, response);
+      this.clearPrompt(job.id);
     }
     const token = response.token ?? job.token;
     const subject = (response.subject || job.subject || this.agent)
@@ -507,7 +562,7 @@ class Adiunkt extends DurableObject<Env> {
     );
     if (response.waiting && !job.text && "images" in job && job.images) {
       const key = "references:" + (this.current.getStore() ?? job.id);
-      const kv = this.ctx.storage.kv;
+      const { kv } = this.ctx.storage;
       kv.put(key, recentImages(kv.get<MailImage[]>(key) ?? [], job.images));
     }
     if (response.waiting)

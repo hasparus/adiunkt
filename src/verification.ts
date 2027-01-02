@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import type { Interpret } from "./decisions.ts";
 import type { github } from "./github.ts";
+import type { Stop } from "./inspection.ts";
 import type { Media } from "./media.ts";
 
 import { escalationReason, impact, impactReason } from "./admin.ts";
@@ -11,6 +12,7 @@ import { activeGrant, type Grant, type Stage } from "./review-policy.ts";
 import { capturePair, desktop, passed, shotKey } from "./shots.ts";
 
 export type Review = {
+  previewStop?: Stop;
   id: string;
   number: number;
   sender: string;

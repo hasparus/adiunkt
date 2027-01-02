@@ -11,6 +11,7 @@ import {
   type Ticket,
   type Decision,
 } from "./decisions.ts";
+import { stopReason, type Stop } from "./inspection.ts";
 import { mediaFor } from "./media.ts";
 import { answer, type Job } from "./project.ts";
 import { canReview, resume, decisionEffect, activeGrant, type Grant } from "./review-policy.ts";
@@ -70,8 +71,8 @@ export function blockedMessage(r: Review) {
     "zmiany są zapisane w propozycji #" +
     r.number +
     ". strona pozostaje bez zmian.\n\n" +
-    problems[issue] +
-    (issue === "administrator" ? "" : "\n\n" + retry)
+    (r.previewStop ? stopReason[r.previewStop] : problems[issue]) +
+    (issue === "administrator" || r.previewStop === "shared-limit" ? "" : "\n\n" + retry)
   );
 }
 const problem = "nie udało się zakończyć kontroli zmian przed upływem czasu.";
@@ -331,7 +332,7 @@ export class Workflow {
     await this.save(blocked);
     return this.stale(blocked);
   }
-  async timeout(job: Job, reason?: string) {
+  async timeout(job: Job, reason?: string, stop?: Stop) {
     const pending = await this.s.storage.pending(job.id);
     if (pending && !this.busy.has(pending.id)) {
       this.busy.add(pending.id);
@@ -339,7 +340,11 @@ export class Workflow {
         const r = await this.get(pending.id);
         if (r?.sender !== job.sender) return { text: problem };
         if (r.head === pending.head && r.stage === "testing")
-          return await this.block({ ...r, issue: r.issue ?? "timeout" });
+          return await this.block({
+            ...r,
+            ...(stop && { previewStop: stop }),
+            issue: r.issue ?? "timeout",
+          });
         if (r.head === pending.head && r.stage === "publishing") {
           await this.save({ ...r, stage: "blocked" });
           return {
@@ -351,7 +356,12 @@ export class Workflow {
         this.interrupted.delete(pending.id);
       }
     }
-    return { text: (reason ?? problem) + "\n\n" + retry, failed: true };
+    return {
+      text:
+        (stop ? stopReason[stop] : (reason ?? problem)) +
+        (stop === "shared-limit" ? "" : "\n\n" + retry),
+      failed: true,
+    };
   }
   private async handoff(r: Review) {
     const { escalation } = r;
@@ -490,6 +500,7 @@ export class Workflow {
   }
   private async recheck(r: Review, message: string) {
     const again: Review = { ...r, stage: "testing", attempt: 1, token: random() };
+    delete again.previewStop;
     delete again.browserLimit;
     delete again.blocker;
     delete again.issue;
