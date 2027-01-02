@@ -32,6 +32,8 @@ export const browserInput = z.strictObject({
   video: z.boolean().default(false),
 });
 export const run = browserInput.extend({
+  keepAlive: z.boolean().default(false),
+  reuse: z.boolean().default(false),
   settings: webSettings,
   files: z.record(z.string(), z.string().nullable()),
 });

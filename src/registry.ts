@@ -1,5 +1,7 @@
 import type { Dependencies } from "../sandbox/protocol.ts";
 
+import { completed } from "./inspection.ts";
+
 export const registry = "registry.npmjs.org";
 
 export async function tarball(request: Request) {
@@ -31,14 +33,13 @@ export async function install(
       signal,
       stdin,
       stdout: "ignore",
-      stderr: "ignore",
+      stderr: "pipe",
       env: {
         NODE_EXTRA_CA_CERTS: "/etc/cloudflare/certs/cloudflare-containers-ca.crt",
         NPM_CONFIG_UPDATE_NOTIFIER: "false",
       },
     });
-    const status = await process.exitCode;
-    if (status !== 0) throw new Error("Could not install frozen preview dependencies from npm");
+    await completed("Could not install frozen preview dependencies from npm", process);
   } finally {
     await container.interceptOutboundHttps(registry, deny);
   }

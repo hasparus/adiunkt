@@ -12,6 +12,7 @@ import type { Trace } from "./trace.ts";
 import { inferenceCost, maxTokens } from "../budget.ts";
 import { snapshot } from "../checkpoint.ts";
 import { askUser, modelReply } from "../conversation.ts";
+import { InspectionError, maxCaptures, type Stop } from "../inspection.ts";
 import { visualInput, type MailImage } from "../mail-images.ts";
 import { addUsage, usage, meter } from "../meter.ts";
 import { inference } from "../model.ts";
@@ -100,7 +101,8 @@ export function fresh(
       record({ kind: "received", ...t.received, message: t.task });
       const images = new Map<string, string>();
       const inspect: Inspect = async (base, query) => {
-        if (history.length >= 6) throw new Error("Inspection budget exhausted");
+        if (history.length >= maxCaptures)
+          throw new InspectionError("task-limit", "Inspection budget exhausted");
         const files = await overlay(repo, base, query);
         const entry: Observation = {
           base,
@@ -129,7 +131,12 @@ export function fresh(
         const base = "base" in input ? input.base : null;
         const opened = new Set<string>();
         let question: { ask_user: string[] } | undefined;
+        let stopped: Stop | undefined;
         const registry = tools({
+          stopped: () => stopped,
+          stop: (_session, reason) => {
+            stopped = reason;
+          },
           session: async () => {
             if (!base) throw new Error("No project");
             return { base, scope: "local" };
@@ -182,6 +189,7 @@ export function fresh(
             context,
           );
           const result = await submission.wait(context);
+          if (stopped) throw new InspectionError(stopped, "Preview stopped");
           if (question) {
             response = JSON.stringify(question);
             return question;

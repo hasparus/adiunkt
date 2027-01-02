@@ -9,6 +9,11 @@ export { Directory, GitHub } from "../src/github-service.ts";
 type Env = Parameters<typeof handler.email>[1];
 
 export class Poppy extends Agent {
+  private readonly boot = crypto.randomUUID();
+  override async fetch(request: Request) {
+    if (new URL(request.url).pathname === "/restart") this.ctx.abort("Simulated deployment");
+    return new Response(this.boot);
+  }
   constructor(ctx: DurableObjectState, env: Env & { SEED: string }) {
     super(
       ctx,
@@ -49,6 +54,8 @@ export default {
   ...handler,
   async fetch(req, env, ctx) {
     const path = new URL(req.url).pathname;
+    if (path === "/restart" || path === "/boot")
+      return env.Inboxes.getByName("inbox:new-inbox").fetch(req);
     if (path === "/mcp") {
       const client = new Request(req);
       client.headers.set("Host", new URL(client.url).host);

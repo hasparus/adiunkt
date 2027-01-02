@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, fstatSync } from "node:fs";
 import { mkdir, readFile, writeFile, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { json } from "node:stream/consumers";
@@ -10,9 +10,8 @@ import { chromium, type Browser } from "playwright-core";
 
 import { launch, run } from "./protocol.ts";
 
-const { route, files, selector, width, height, settings, steps, video } = run.parse(
-  await json(process.stdin),
-);
+const { keepAlive, reuse, route, files, selector, width, height, settings, steps, video } =
+  run.parse(await json(process.stdin));
 const origin = "http://127.0.0.1:" + settings.port;
 const {
   setup,
@@ -20,14 +19,7 @@ const {
 } = launch(settings, await readFile("package.json", "utf8"), existsSync("bun.lock"));
 assert.equal(new URL(route, origin).origin, origin);
 
-async function inspect(browser: Browser) {
-  if (
-    await fetch(origin).then(
-      () => true,
-      () => false,
-    )
-  )
-    throw new Error("Dev port already in use");
+function launchServer(log: number) {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(settings.env))
     env[key] =
@@ -57,9 +49,26 @@ async function inspect(browser: Browser) {
   }
   const server = spawn(program, args, {
     detached: true,
-    stdio: ["ignore", "ignore", "inherit"],
+    stdio: ["ignore", log, log],
     env: environment,
   });
+  server.unref();
+  return server;
+}
+
+async function inspect(browser: Browser) {
+  if (
+    !reuse &&
+    (await fetch(origin, { signal: AbortSignal.timeout(1000) }).then(
+      () => true,
+      () => false,
+    ))
+  )
+    throw new Error("Dev port already in use");
+  const path = "/tmp/preview-" + randomUUID();
+  const log = reuse ? null : openSync(path, "wx+", 0o600);
+  if (log !== null) await unlink(path);
+  const server = log === null ? null : launchServer(log);
   const page = await browser.newPage({
     viewport: { width, height },
     locale: "pl-PL",
@@ -68,8 +77,8 @@ async function inspect(browser: Browser) {
   page.setDefaultTimeout(5000);
   try {
     let ready = false;
-    for (let i = 0; i < 80; i++) {
-      if (server.exitCode !== null) break;
+    for (let i = 0; i < (reuse ? 2 : 80); i++) {
+      if (server && server.exitCode !== null) break;
       try {
         const response = await fetch(origin + route, { signal: AbortSignal.timeout(35_000) });
         await response.body?.cancel();
@@ -79,6 +88,8 @@ async function inspect(browser: Browser) {
         await delay(250);
       }
     }
+    if (!ready && server && server.exitCode !== null)
+      throw new Error("Application exited before startup: " + server.exitCode);
     assert.ok(ready, "Dev server unavailable");
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.name));
@@ -140,8 +151,22 @@ async function inspect(browser: Browser) {
       errors: errors.length,
       ...metrics,
     };
+  } catch (error) {
+    if (log !== null) {
+      const tail = Buffer.alloc(2048);
+      const size = readSync(
+        log,
+        tail,
+        0,
+        tail.length,
+        Math.max(0, fstatSync(log).size - tail.length),
+      );
+      process.stderr.write(tail.subarray(0, size));
+    }
+    throw error;
   } finally {
-    if (server.pid && server.exitCode === null) process.kill(-server.pid, "SIGKILL");
+    if (log !== null) closeSync(log);
+    if (!keepAlive && server?.pid && server.exitCode === null) process.kill(-server.pid, "SIGKILL");
     if (!page.isClosed()) await page.close();
   }
 }
@@ -154,6 +179,16 @@ try {
     await (content === null ? unlink(path) : writeFile(path, content));
   }
   process.stdout.write(JSON.stringify(await inspect(browser)));
+} catch (error) {
+  if (
+    error instanceof Error &&
+    (error.message.startsWith("Application exited") ||
+      error.message.startsWith("locator.") ||
+      error.message.startsWith("Command failed:"))
+  ) {
+    process.stderr.write(error.message + "\n");
+    process.exitCode = 2;
+  } else throw error;
 } finally {
   await browser.close();
 }

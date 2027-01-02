@@ -48,7 +48,14 @@ export type Entry =
       path: string;
       result: "found" | "missing" | "failed";
     }
-  | { kind: "inspect_failed"; session: string; base: string; request: string; category: string }
+  | {
+      kind: "inspect_failed";
+      detail?: string;
+      session: string;
+      base: string;
+      request: string;
+      category: string;
+    }
   | {
       kind: "inspect";
       session: string;

@@ -287,9 +287,23 @@ for (const [agent, policy] of paid ? smoke : scripted)
       let replaying = false;
       let missingRevision = false;
       let installed = agent !== "new-inbox";
+      let interrupted = false;
 
       async function outbound(request: Request) {
         try {
+          if (
+            agent === "new-inbox" &&
+            inputs.length === 2 &&
+            request.url.includes("/contents/") &&
+            !interrupted
+          ) {
+            interrupted = true;
+            const boot = async () => (await mf.dispatchFetch(root + "/boot")).text();
+            const previous = await boot();
+            await mf.dispatchFetch(root + "/restart").catch(() => null);
+            assert.notEqual(await boot(), previous);
+            return new Response(null, { status: 503 });
+          }
           if (!installed && request.url.endsWith("/installation"))
             return new Response(null, { status: 404 });
           if (request.url === "https://api.github.com/app/installations/42/access_tokens") {
@@ -534,6 +548,7 @@ for (const [agent, policy] of paid ? smoke : scripted)
       });
       await send("answer", "UNO, Udostępnij", ["In-Reply-To: <out-2@example.org>"]);
       await wait(() => outbox.length === 4);
+      assert.equal(interrupted, agent === "new-inbox");
       assert.deepEqual(events.slice(3), [
         "receipt",
         "deepseek",
@@ -560,7 +575,12 @@ for (const [agent, policy] of paid ? smoke : scripted)
       });
       const history = await read(sessionUrl, cookie);
       assert.equal(history.status, 200);
-      const messages = thread([sessionPage.parse(await history.json())]);
+      const savedSession = sessionPage.parse(await history.json());
+      assert.equal(
+        z.object({ calls: z.int() }).parse(savedSession.events.at(-1)?.event.usage).calls,
+        inputs.length,
+      );
+      const messages = thread([savedSession]);
       assert.ok(!JSON.stringify(messages).includes(png));
       const reply = messages[1];
       assert.ok(reply);
